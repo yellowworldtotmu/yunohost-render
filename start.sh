@@ -3,15 +3,12 @@
 set -u
 
 PORT="${PORT:-10000}"
+APIPORT="${APIPORT:-6787}"
 echo "=== YunoHost on Render: manual startup ==="
-echo "PORT=$PORT"
+echo "PORT=$PORT APIPORT=$APIPORT"
 echo -n "debian: " && cat /etc/debian_version
 
-# systemd normally creates these directories
 mkdir -p /run/slapd /var/run/slapd /run/php /run/nginx
-
-# Give slapd a bigger file limit, as the image does
-trap 'echo stopping' TERM INT
 
 if [ -f /etc/init.d/slapd ]; then
   echo "=== slapd ==="
@@ -27,30 +24,44 @@ fi
 sleep 1
 pgrep -a php-fpm7.3 || echo "php-fpm is not running"
 
-if command -v nginx >/dev/null; then
-  echo "=== nginx ==="
-  nginx || echo "nginx failed: $?"
-  sleep 1
-  pgrep -a nginx || echo "nginx is not running"
-  tail -n 20 /var/log/nginx/error.log 2>/dev/null
-fi
-
-echo "=== yunohost-api on port $PORT ==="
+echo "=== yunohost-api on 127.0.0.1:$APIPORT ==="
 if [ -x /usr/bin/yunohost-api ]; then
-  /usr/bin/yunohost-api --host 0.0.0.0 --port "$PORT" >/tmp/yunohost-api.log 2>&1 &
+  /usr/bin/yunohost-api --host 127.0.0.1 --port "$APIPORT" >/tmp/yunohost-api.log 2>&1 &
 else
   echo "no /usr/bin/yunohost-api found"
 fi
 
-sleep 12
+# Give the web page to the port that Render sends traffic to.
+cat >/etc/nginx/conf.d/000-render.conf <<EOF
+server {
+    listen $PORT;
+    server_name _;
+    location / {
+        proxy_pass http://127.0.0.1:80;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host \$host;
+    }
+}
+EOF
+
+if command -v nginx >/dev/null; then
+  echo "=== nginx ==="
+  nginx || echo "nginx failed: $?"
+  sleep 1
+  pgrep -a nginx | head -5 || echo "nginx is not running"
+  tail -n 20 /var/log/nginx/error.log 2>/dev/null
+fi
+
+sleep 10
 echo "=== listening ports ==="
 (ss -ltnp || netstat -ltnp) 2>/dev/null
 echo "=== yunohost-api log ==="
-tail -n 40 /tmp/yunohost-api.log 2>/dev/null
+tail -n 30 /tmp/yunohost-api.log 2>/dev/null
+echo "=== local page test ==="
+curl -sS -m 10 -o /dev/null -w "port $PORT -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
+curl -sS -m 10 -o /dev/null -w "port 80 -> %{http_code}\n" "http://127.0.0.1:80/" 2>&1
 
-if ! (ss -ltn 2>/dev/null | grep -q ":$PORT "); then
-  echo "=== API is not listening. Start a fallback listener so logs stay readable ==="
-  cd /tmp && exec python3 -m http.server "$PORT"
-fi
-
-wait
+trap 'echo stopping' TERM INT
+while true; do sleep 30; done
