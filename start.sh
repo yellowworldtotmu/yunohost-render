@@ -89,42 +89,32 @@ EOF
   echo "web target: $TARGET (local https code $CODE_HTTPS)"
 }
 
-if [ "$ONLY_DEBUG" = "1" ]; then
-  # Re-run only the fix and the debug dump, for a quick retry.
-  echo "debug-only mode"
-else
+if [ "$ONLY_DEBUG" != "1" ]; then
   start_web
   sleep 2
 
   if [ ! -f /etc/yunohost/installed ]; then
-    echo "=== postinstall ==="
-    timeout 300 yunohost tools postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns 2>&1 | tail -15
+    echo "=== postinstall (takes about 5 minutes) ==="
+    timeout 600 yunohost tools postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns 2>&1 | tail -12
     echo "installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
-  fi
-
-  if [ -f /etc/yunohost/installed ]; then
-    echo "=== restart slapd for real ==="
-    /etc/init.d/slapd restart 2>&1 | tail -3
-    sleep 4
   fi
 fi
 
-{
-  echo "--- user create help ---"
-  timeout 30 yunohost user create -h 2>&1 | head -25
-} >>$DEBUG 2>&1
+# Do not restart slapd: postinstall writes through the running slapd.
+pgrep -a slapd >/dev/null && echo "slapd still up" || echo "slapd is down"
 
 USERS_JSON=$(timeout 60 yunohost user list --output-as json 2>/dev/null | head -c 400)
 echo "current users: $USERS_JSON"
 
 if [ "$USERS_JSON" = '{"users": {}}' ] || [ -z "$USERS_JSON" ]; then
   echo "=== create admin user ==="
-  timeout 120 yunohost user create "$ADMIN_USER" -f "Render Admin" -p "$ADMIN_PASS" 2>&1 | tail -10
-  timeout 60 yunohost user list 2>&1 | head -10
+  timeout 120 yunohost user create "$ADMIN_USER" -f "Render" -l "Admin" -m "admin@$DOMAIN_NAME" -p "$ADMIN_PASS" 2>&1 | tail -10
+  echo "after create: $(timeout 60 yunohost user list --output-as json 2>/dev/null | head -c 200)"
 fi
 
 {
   echo "installed: $( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
+  echo "slapd: $(pgrep -x slapd >/dev/null && echo up || echo down)"
   echo "--- versions ---"
   timeout 60 yunohost tools versions 2>&1 | head -12
   echo "--- users ---"
