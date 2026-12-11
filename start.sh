@@ -6,6 +6,7 @@ PORT="${PORT:-10000}"
 APIPORT="${APIPORT:-6787}"
 DOMAIN_NAME="${DOMAIN_NAME:-yunohost-manual.onrender.com}"
 ADMIN_PASS="${ADMIN_PASS:-YnhTest-2026-Render!x}"
+DEBUG=/tmp/debug.txt
 
 echo "=== YunoHost on Render: manual startup ==="
 echo "PORT=$PORT APIPORT=$APIPORT DOMAIN=$DOMAIN_NAME"
@@ -70,6 +71,10 @@ start_web() {
 server {
     listen $PORT;
     server_name _;
+    location = /debug.txt {
+        alias $DEBUG;
+        default_type text/plain;
+    }
     location / {
         proxy_pass $TARGET://127.0.0.1/;
         $SSL
@@ -87,28 +92,40 @@ EOF
 start_web
 sleep 2
 
-try_postinstall() {
-  echo "--- attempt: $* ---"
-  timeout 300 yunohost tools postinstall "$@" 2>&1 | tail -20
-  echo "exit=$? installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
-}
-
 if [ ! -f /etc/yunohost/installed ]; then
-  try_postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns
+  echo "=== postinstall ==="
+  timeout 300 yunohost tools postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns 2>&1 | tail -15
+  echo "installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
 fi
 
-# The systemctl stand-in cannot restart slapd, so do it for real: the new
-# admin account is on disk but the running slapd still has the old data.
 if [ -f /etc/yunohost/installed ]; then
   echo "=== restart slapd for real ==="
   /etc/init.d/slapd restart 2>&1 | tail -5
   sleep 4
   pgrep -a slapd >/dev/null && echo "slapd up" || echo "slapd is not running"
-  echo "=== users ==="
-  timeout 60 yunohost user list 2>&1 | head -20
-  echo "=== domain list ==="
-  timeout 60 yunohost domain list 2>&1 | head -10
 fi
+
+{
+  echo "installed: $( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
+  echo "--- versions ---"
+  timeout 60 yunohost tools versions 2>&1 | head -12
+  echo "--- users ---"
+  timeout 60 yunohost user list 2>&1 | head -20
+  echo "--- json users ---"
+  timeout 60 yunohost user list --output-as json 2>&1 | head -40
+  echo "--- domains ---"
+  timeout 60 yunohost domain list 2>&1 | head -10
+  echo "--- ssowat ---"
+  grep -E 'redirect_to_https|portal' /etc/ssowat/conf.json 2>/dev/null
+  echo "--- slapd mdb ---"
+  ls -la /var/lib/ldap 2>/dev/null | head -10
+  echo "--- api log ---"
+  tail -n 20 /tmp/yunohost-api.log 2>/dev/null
+} >$DEBUG 2>&1
+chmod 644 $DEBUG
+
+echo "=== user list ==="
+timeout 60 yunohost user list 2>&1 | head -10
 
 start_web
 sleep 3
