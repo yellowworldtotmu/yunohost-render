@@ -87,33 +87,32 @@ EOF
 start_web
 sleep 2
 
-echo "=== postinstall help ==="
-timeout 30 yunohost tools postinstall -h 2>&1 | head -25
-
 try_postinstall() {
   echo "--- attempt: $* ---"
-  timeout 300 yunohost tools postinstall "$@" 2>&1 | tail -25
+  timeout 300 yunohost tools postinstall "$@" 2>&1 | tail -20
   echo "exit=$? installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
 }
 
 if [ ! -f /etc/yunohost/installed ]; then
-  try_postinstall --domain "$DOMAIN_NAME" --admin-password "$ADMIN_PASS"
+  try_postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns
 fi
-if [ ! -f /etc/yunohost/installed ]; then
-  try_postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS"
-fi
-if [ ! -f /etc/yunohost/installed ]; then
-  try_postinstall "$DOMAIN_NAME" "$ADMIN_PASS"
-fi
+
+# The systemctl stand-in cannot restart slapd, so do it for real: the new
+# admin account is on disk but the running slapd still has the old data.
 if [ -f /etc/yunohost/installed ]; then
-  echo "=== installed: users ==="
-  timeout 60 yunohost user list 2>&1 | head -15
+  echo "=== restart slapd for real ==="
+  /etc/init.d/slapd restart 2>&1 | tail -5
+  sleep 4
+  pgrep -a slapd >/dev/null && echo "slapd up" || echo "slapd is not running"
+  echo "=== users ==="
+  timeout 60 yunohost user list 2>&1 | head -20
+  echo "=== domain list ==="
+  timeout 60 yunohost domain list 2>&1 | head -10
 fi
 
 start_web
 sleep 3
 echo "=== page tests ==="
-curl -sS -m 15 -o /dev/null -w "root -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
 curl -sS -m 15 -o /dev/null -w "admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
 curl -sS -m 15 -o /dev/null -w "sso -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/sso/" 2>&1
 
