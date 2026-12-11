@@ -31,20 +31,45 @@ else
   echo "no /usr/bin/yunohost-api found"
 fi
 
-# Render ends TLS, so SSOwat must not send us to https again and again.
 if [ -f /etc/ssowat/conf.json ]; then
   echo "=== ssowat: stop forcing https ==="
   sed -i 's/"redirect_to_https"[[:space:]]*:[[:space:]]*true/"redirect_to_https": false/' /etc/ssowat/conf.json
   grep -n redirect_to_https /etc/ssowat/conf.json || true
 fi
 
-# Give the web page to the port that Render sends traffic to.
+if command -v nginx >/dev/null; then
+  echo "=== nginx ==="
+  nginx || echo "nginx failed: $?"
+  sleep 2
+  pgrep -a nginx | head -5 || echo "nginx is not running"
+fi
+
+echo "=== local vhost test ==="
+CODE_HTTPS=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/ 2>/dev/null || echo 000)
+CODE_HTTP=$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1/ 2>/dev/null || echo 000)
+echo "local https -> $CODE_HTTPS ; local http -> $CODE_HTTP"
+
+# YunoHost sends http requests to https. Use the https vhost when it answers.
+TARGET=https
+SSL="proxy_ssl_verify off;"
+if [ "$CODE_HTTPS" = "000" ]; then
+  TARGET=http
+  SSL=""
+  echo "=== no local https, remove forced https redirects ==="
+  grep -rlE 'return 30[12] https' /etc/nginx 2>/dev/null | while read -r f; do
+    sed -i -E 's/^([[:space:]]*)return 30[12] https/\1# return https disabled for Render/' "$f"
+    echo "patched $f"
+  done
+  nginx -s reload 2>/dev/null || true
+fi
+
 cat >/etc/nginx/conf.d/000-render.conf <<EOF
 server {
     listen $PORT;
     server_name _;
     location / {
-        proxy_pass http://127.0.0.1:80;
+        proxy_pass $TARGET://127.0.0.1/;
+        $SSL
         proxy_set_header Host \$host;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
@@ -53,20 +78,16 @@ server {
 }
 EOF
 
-if command -v nginx >/dev/null; then
-  echo "=== nginx ==="
-  nginx || echo "nginx failed: $?"
-  sleep 1
-  pgrep -a nginx | head -5 || echo "nginx is not running"
-  tail -n 20 /var/log/nginx/error.log 2>/dev/null
-fi
+nginx -s reload 2>/dev/null || nginx || echo "nginx reload failed: $?"
+sleep 3
 
-sleep 10
 echo "=== listening ports ==="
 (ss -ltnp || netstat -ltnp) 2>/dev/null
-echo "=== local page test ==="
-curl -sS -m 10 -o /dev/null -w "port $PORT -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
+echo "=== page test through Render port ==="
+curl -sS -m 10 -o /dev/null -w "root -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
 curl -sS -m 10 -o /dev/null -w "admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
+echo "=== yunohost-api log ==="
+tail -n 20 /tmp/yunohost-api.log 2>/dev/null
 
 trap 'echo stopping' TERM INT
 while true; do sleep 30; done
