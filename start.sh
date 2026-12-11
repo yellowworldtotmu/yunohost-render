@@ -31,6 +31,13 @@ else
   echo "no /usr/bin/yunohost-api found"
 fi
 
+# Render ends TLS, so SSOwat must not send us to https again and again.
+if [ -f /etc/ssowat/conf.json ]; then
+  echo "=== ssowat: stop forcing https ==="
+  sed -i 's/"redirect_to_https"[[:space:]]*:[[:space:]]*true/"redirect_to_https": false/' /etc/ssowat/conf.json
+  grep -n redirect_to_https /etc/ssowat/conf.json || true
+fi
+
 # Give the web page to the port that Render sends traffic to.
 cat >/etc/nginx/conf.d/000-render.conf <<EOF
 server {
@@ -57,11 +64,9 @@ fi
 sleep 10
 echo "=== listening ports ==="
 (ss -ltnp || netstat -ltnp) 2>/dev/null
-echo "=== yunohost-api log ==="
-tail -n 30 /tmp/yunohost-api.log 2>/dev/null
 echo "=== local page test ==="
 curl -sS -m 10 -o /dev/null -w "port $PORT -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
-curl -sS -m 10 -o /dev/null -w "port 80 -> %{http_code}\n" "http://127.0.0.1:80/" 2>&1
+curl -sS -m 10 -o /dev/null -w "admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
 
 trap 'echo stopping' TERM INT
 while true; do sleep 30; done
