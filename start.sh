@@ -4,8 +4,12 @@ set -u
 
 PORT="${PORT:-10000}"
 APIPORT="${APIPORT:-6787}"
+DOMAIN_NAME="${DOMAIN_NAME:-yunohost-manual.onrender.com}"
+ADMIN_USER="${ADMIN_USER:-yadmin}"
+ADMIN_PASS="${ADMIN_PASS:-YnhTest-2026-Render!x}"
+
 echo "=== YunoHost on Render: manual startup ==="
-echo "PORT=$PORT APIPORT=$APIPORT"
+echo "PORT=$PORT APIPORT=$APIPORT DOMAIN=$DOMAIN_NAME"
 echo -n "debian: " && cat /etc/debian_version
 
 mkdir -p /run/slapd /var/run/slapd /run/php /run/nginx
@@ -31,39 +35,28 @@ else
   echo "no /usr/bin/yunohost-api found"
 fi
 
-if [ -f /etc/ssowat/conf.json ]; then
-  echo "=== ssowat: stop forcing https ==="
-  sed -i 's/"redirect_to_https"[[:space:]]*:[[:space:]]*true/"redirect_to_https": false/' /etc/ssowat/conf.json
-  grep -n redirect_to_https /etc/ssowat/conf.json || true
-fi
+start_web() {
+  if [ -f /etc/ssowat/conf.json ]; then
+    sed -i 's/"redirect_to_https"[[:space:]]*:[[:space:]]*true/"redirect_to_https": false/' /etc/ssowat/conf.json
+  fi
 
-if command -v nginx >/dev/null; then
-  echo "=== nginx ==="
-  nginx || echo "nginx failed: $?"
-  sleep 2
-  pgrep -a nginx | head -5 || echo "nginx is not running"
-fi
+  if command -v nginx >/dev/null; then
+    nginx || echo "nginx failed: $?"
+    sleep 2
+  fi
 
-echo "=== local vhost test ==="
-CODE_HTTPS=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/ 2>/dev/null || echo 000)
-CODE_HTTP=$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1/ 2>/dev/null || echo 000)
-echo "local https -> $CODE_HTTPS ; local http -> $CODE_HTTP"
+  CODE_HTTPS=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' https://127.0.0.1/ 2>/dev/null || echo 000)
+  TARGET=https
+  SSL="proxy_ssl_verify off;"
+  if [ "$CODE_HTTPS" = "000" ]; then
+    TARGET=http
+    SSL=""
+    grep -rlE 'return 30[12] https' /etc/nginx 2>/dev/null | while read -r f; do
+      sed -i -E 's/^([[:space:]]*)return 30[12] https/\1# return https disabled for Render/' "$f"
+    done
+  fi
 
-# YunoHost sends http requests to https. Use the https vhost when it answers.
-TARGET=https
-SSL="proxy_ssl_verify off;"
-if [ "$CODE_HTTPS" = "000" ]; then
-  TARGET=http
-  SSL=""
-  echo "=== no local https, remove forced https redirects ==="
-  grep -rlE 'return 30[12] https' /etc/nginx 2>/dev/null | while read -r f; do
-    sed -i -E 's/^([[:space:]]*)return 30[12] https/\1# return https disabled for Render/' "$f"
-    echo "patched $f"
-  done
-  nginx -s reload 2>/dev/null || true
-fi
-
-cat >/etc/nginx/conf.d/000-render.conf <<EOF
+  cat >/etc/nginx/conf.d/000-render.conf <<EOF
 server {
     listen $PORT;
     server_name _;
@@ -77,15 +70,43 @@ server {
     }
 }
 EOF
+  nginx -s reload 2>/dev/null || nginx || echo "nginx reload failed: $?"
+  echo "web target: $TARGET (local https code $CODE_HTTPS)"
+}
 
-nginx -s reload 2>/dev/null || nginx || echo "nginx reload failed: $?"
+start_web
+sleep 2
+
+echo "=== current state ==="
+ls -la /etc/yunohost 2>/dev/null | head -20
+timeout 60 yunohost tools versions 2>&1 | head -20
+
+if [ ! -f /etc/yunohost/installed ]; then
+  echo "=== postinstall (this may take a few minutes) ==="
+  timeout 480 yunohost tools postinstall \
+    --domain "$DOMAIN_NAME" \
+    --username "$ADMIN_USER" \
+    --fullname "Render Admin" \
+    --password "$ADMIN_PASS" \
+    --force-diskspace \
+    --ignore-dyndns \
+    --i-have-read-terms-of-services 2>&1 | tail -60
+  echo "postinstall exit: $?"
+  echo "installed flag: $(ls /etc/yunohost/installed 2>/dev/null || echo missing)"
+else
+  echo "=== already installed, list users ==="
+  timeout 60 yunohost user list 2>&1 | head -20
+fi
+
+# Postinstall rewrites the nginx config, so put our port back.
+start_web
 sleep 3
-
 echo "=== listening ports ==="
-(ss -ltnp || netstat -ltnp) 2>/dev/null
-echo "=== page test through Render port ==="
-curl -sS -m 10 -o /dev/null -w "root -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
-curl -sS -m 10 -o /dev/null -w "admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
+(ss -ltnp || netstat -ltnp) 2>/dev/null | head -15
+echo "=== page tests ==="
+curl -sS -m 15 -o /dev/null -w "root -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
+curl -sS -m 15 -o /dev/null -w "admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
+curl -sS -m 15 -o /dev/null -w "api versions -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/versions" 2>&1
 echo "=== yunohost-api log ==="
 tail -n 20 /tmp/yunohost-api.log 2>/dev/null
 
