@@ -12,6 +12,27 @@ echo "=== YunoHost on Render: manual startup ==="
 echo "PORT=$PORT APIPORT=$APIPORT DOMAIN=$DOMAIN_NAME"
 echo -n "debian: " && cat /etc/debian_version
 
+# YunoHost calls systemctl for every service action. Answer like systemd does,
+# so service_start() does not crash with UnboundLocalError on PID.
+cat >/usr/local/bin/systemctl <<'SHIM'
+#!/bin/bash
+case "$1" in
+  show)
+    case "$*" in
+      *MainPID*) echo "MainPID=0" ;;
+      *ControlPID*) echo "ControlPID=0" ;;
+      *) echo "" ;;
+    esac
+    exit 0 ;;
+  is-active) echo active; exit 0 ;;
+  is-enabled) echo enabled; exit 0 ;;
+  status) echo "Active: active (running)"; exit 0 ;;
+  *) exit 0 ;;
+esac
+SHIM
+chmod +x /usr/local/bin/systemctl
+echo "systemctl shim: $(command -v systemctl)"
+
 mkdir -p /run/slapd /var/run/slapd /run/php /run/nginx
 
 if [ -f /etc/init.d/slapd ]; then
@@ -41,7 +62,11 @@ start_web() {
   fi
 
   if command -v nginx >/dev/null; then
-    nginx || echo "nginx failed: $?"
+    if pgrep -x nginx >/dev/null; then
+      nginx -s reload 2>/dev/null || true
+    else
+      nginx || echo "nginx failed: $?"
+    fi
     sleep 2
   fi
 
@@ -90,7 +115,7 @@ if [ ! -f /etc/yunohost/installed ]; then
     --password "$ADMIN_PASS" \
     --force-diskspace \
     --ignore-dyndns \
-    --i-have-read-terms-of-services 2>&1 | tail -60
+    --i-have-read-terms-of-services 2>&1 | tail -40
   echo "postinstall exit: $?"
   echo "installed flag: $(ls /etc/yunohost/installed 2>/dev/null || echo missing)"
 else
@@ -107,8 +132,6 @@ echo "=== page tests ==="
 curl -sS -m 15 -o /dev/null -w "root -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
 curl -sS -m 15 -o /dev/null -w "admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
 curl -sS -m 15 -o /dev/null -w "api versions -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/versions" 2>&1
-echo "=== yunohost-api log ==="
-tail -n 20 /tmp/yunohost-api.log 2>/dev/null
 
 trap 'echo stopping' TERM INT
 while true; do sleep 30; done
