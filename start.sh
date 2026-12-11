@@ -6,11 +6,12 @@ PORT="${PORT:-10000}"
 APIPORT="${APIPORT:-6787}"
 DOMAIN_NAME="${DOMAIN_NAME:-yunohost-manual.onrender.com}"
 ADMIN_PASS="${ADMIN_PASS:-YnhTest-2026-Render!x}"
+ADMIN_USER="${ADMIN_USER:-admin}"
 DEBUG=/tmp/debug.txt
+ONLY_DEBUG=0
+[ "${1:-}" = "debug" ] && ONLY_DEBUG=1
 
 echo "=== YunoHost on Render: manual startup ==="
-echo "PORT=$PORT APIPORT=$APIPORT DOMAIN=$DOMAIN_NAME"
-echo -n "debian: " && cat /etc/debian_version
 
 cat >/usr/local/bin/systemctl <<'SHIM'
 #!/bin/bash
@@ -42,7 +43,6 @@ if [ -x /usr/sbin/php-fpm7.3 ]; then
   /usr/sbin/php-fpm7.3 --fpm-config /etc/php/7.3/fpm/php-fpm.conf || echo "php-fpm failed: $?"
 fi
 sleep 1
-pgrep -x php-fpm7.3 >/dev/null && echo "php-fpm up" || echo "php-fpm is not running"
 
 echo "=== yunohost-api on 127.0.0.1:$APIPORT ==="
 if [ -x /usr/bin/yunohost-api ]; then
@@ -89,20 +89,38 @@ EOF
   echo "web target: $TARGET (local https code $CODE_HTTPS)"
 }
 
-start_web
-sleep 2
+if [ "$ONLY_DEBUG" = "1" ]; then
+  # Re-run only the fix and the debug dump, for a quick retry.
+  echo "debug-only mode"
+else
+  start_web
+  sleep 2
 
-if [ ! -f /etc/yunohost/installed ]; then
-  echo "=== postinstall ==="
-  timeout 300 yunohost tools postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns 2>&1 | tail -15
-  echo "installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
+  if [ ! -f /etc/yunohost/installed ]; then
+    echo "=== postinstall ==="
+    timeout 300 yunohost tools postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns 2>&1 | tail -15
+    echo "installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
+  fi
+
+  if [ -f /etc/yunohost/installed ]; then
+    echo "=== restart slapd for real ==="
+    /etc/init.d/slapd restart 2>&1 | tail -3
+    sleep 4
+  fi
 fi
 
-if [ -f /etc/yunohost/installed ]; then
-  echo "=== restart slapd for real ==="
-  /etc/init.d/slapd restart 2>&1 | tail -5
-  sleep 4
-  pgrep -a slapd >/dev/null && echo "slapd up" || echo "slapd is not running"
+{
+  echo "--- user create help ---"
+  timeout 30 yunohost user create -h 2>&1 | head -25
+} >>$DEBUG 2>&1
+
+USERS_JSON=$(timeout 60 yunohost user list --output-as json 2>/dev/null | head -c 400)
+echo "current users: $USERS_JSON"
+
+if [ "$USERS_JSON" = '{"users": {}}' ] || [ -z "$USERS_JSON" ]; then
+  echo "=== create admin user ==="
+  timeout 120 yunohost user create "$ADMIN_USER" -f "Render Admin" -p "$ADMIN_PASS" 2>&1 | tail -10
+  timeout 60 yunohost user list 2>&1 | head -10
 fi
 
 {
@@ -117,15 +135,10 @@ fi
   timeout 60 yunohost domain list 2>&1 | head -10
   echo "--- ssowat ---"
   grep -E 'redirect_to_https|portal' /etc/ssowat/conf.json 2>/dev/null
-  echo "--- slapd mdb ---"
-  ls -la /var/lib/ldap 2>/dev/null | head -10
   echo "--- api log ---"
   tail -n 20 /tmp/yunohost-api.log 2>/dev/null
 } >$DEBUG 2>&1
 chmod 644 $DEBUG
-
-echo "=== user list ==="
-timeout 60 yunohost user list 2>&1 | head -10
 
 start_web
 sleep 3
