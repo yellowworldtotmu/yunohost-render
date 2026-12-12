@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OBS link - MediaMTX</title>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #111; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  code { background: #f4f4f4; padding: 0.15rem 0.35rem; border-radius: 3px; word-break: break-all; }
+  .muted { color: #666; font-size: 0.9rem; }
+  li { margin: 0.4rem 0; }
+  a { color: #0645ad; }
+</style>
+</head>
+<body>
+<h1>Link OBS to GTV</h1>
+<p class="muted">Use OBS 30 or newer. Pick the channel, then use one of the paths below. The upload works on this free service.</p>
+<label for="channel">Channel</label>
+<select id="channel">
+  <option value="gtv">GTV</option>
+  <option value="obs">obs</option>
+</select>
+<h2>OBS WHIP (WebRTC)</h2>
+<ol>
+<li>In OBS: Settings &rarr; Stream &rarr; Service: <strong>WHIP</strong>.</li>
+<li>Server: <code id="whip"></code></li>
+<li>Bearer token: leave empty.</li>
+<li>Click Start Streaming. Open <a id="whip-player" href="/gtv/">the player</a>.</li>
+</ol>
+<h2>OBS RTMP</h2>
+<ol>
+<li>In OBS: Settings &rarr; Stream &rarr; Service: <strong>Custom</strong>.</li>
+<li>Server: <code id="rtmp"></code></li>
+<li>Stream key: <code id="key"></code></li>
+<li>Click Start Streaming. Open <a id="rtmp-player" href="/gtv/">the player</a>.</li>
+</ol>
+<h2>Upload an OBS recording</h2>
+<p>Record a video in OBS, then upload it here. The server plays it in a loop on the selected channel. This works on this free service. The file can be up to 500 MB. A larger file will fail.</p>
+<form id="upload">
+  <input id="file" type="file" accept="video/*" required>
+  <button type="submit">Upload and play</button>
+</form>
+<pre id="uploadout"></pre>
+<p class="muted">Important: this free Render service opens only one public HTTP port. The RTMP port 1935 and the WHIP media (UDP) stay inside the server. OBS on your computer cannot use them through the free plan. Use a VPS or a local MediaMTX for direct OBS, or upload the recording here.</p>
+<p><a href="/edit">Manage the streams</a> &middot; <a href="/gtv/">GTV player</a> &middot; <a href="/obs/">obs player</a> &middot; <a href="/test/">Test player</a></p>
+<script>
+var $ = function (id) { return document.getElementById(id); };
+function update() {
+  var ch = $('channel').value;
+  $('whip').textContent = location.origin + '/webrtc/' + ch + '/whip';
+  $('rtmp').textContent = 'rtmp://' + location.hostname + ':1935/';
+  $('key').textContent = ch;
+  $('whip-player').href = '/' + ch + '/';
+  $('rtmp-player').href = '/' + ch + '/';
+}
+$('channel').addEventListener('change', update);
+$('upload').addEventListener('submit', async function (e) {
+  e.preventDefault();
+  var f = $('file').files[0];
+  if (!f) { return; }
+  var out = $('uploadout');
+  out.textContent = 'Uploading ' + f.name + ' (' + Math.round(f.size / 1048576) + ' MB)...';
+  var fd = new FormData();
+  fd.append('channel', $('channel').value);
+  fd.append('file', f);
+  try {
+    var r = await fetch('/obs-upload', { method: 'POST', body: fd });
+    var t = await r.text();
+    out.textContent = r.ok ? t + ' Open /' + $('channel').value + '/ in a few seconds.' : 'Error ' + r.status + ': ' + t;
+  } catch (err) { out.textContent = 'Error: ' + err.message; }
+});
+update();
+</script>
+</body>
+</html>
