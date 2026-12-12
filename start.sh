@@ -92,28 +92,24 @@ for f in $(grep -rl 'olcDbMaxSize: 104857600' /etc/ldap/slapd.d 2>/dev/null); do
   sed -i 's/olcDbMaxSize: 104857600/olcDbMaxSize: 20971520/' "$f"
 done
 
-echo "=== start slapd ==="
-systemctl start slapd
-echo "slapd start returned"
-sleep 2
-echo "slapd: $(systemctl is-active slapd 2>&1)"
-
-{
-  echo "--- runtime slapd config ---"
-  grep -r 'olcDbMaxSize\|olcDbCacheSize\|olcDbEnvFlags' /etc/ldap/slapd.d/ 2>&1
-  echo "--- ldap files ---"
-  ls -lh /var/lib/ldap/ 2>&1
-  echo "--- slapd status ---"
-  for p in $(pgrep -x slapd); do
-    echo "pid $p: $(grep -E 'VmRSS|VmSize|VmData' /proc/$p/status 2>/dev/null | tr '\n' ' ')"
-  done
-  echo "--- slapd maps (top) ---"
-  p=$(pgrep -x slapd | sort -n | tail -1)
-  pmap -x "$p" 2>&1 | sort -k3 -n | tail -12
-} >>"$DEBUG" 2>&1
-
-systemctl stop slapd >/dev/null 2>&1 || true
-sleep 1
+if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
+  echo "=== debug: skip slapd start ==="
+  {
+    echo "--- runtime slapd config (no start) ---"
+    grep -r 'olcDbMaxSize\|olcDbCacheSize\|olcDbEnvFlags\|olcSuffix' /etc/ldap/slapd.d/ 2>&1
+    echo "--- ldap files ---"
+    ls -lh /var/lib/ldap/ 2>&1
+    du -h /var/lib/ldap/* 2>&1
+    echo "--- schema files ---"
+    ls /etc/ldap/schema/ 2>&1 | head -20
+  } >>"$DEBUG" 2>&1
+else
+  echo "=== start slapd ==="
+  systemctl start slapd
+  echo "slapd start returned"
+  sleep 2
+  echo "slapd: $(systemctl is-active slapd 2>&1)"
+fi
 
 start_core_services() {
   for service in nslcd nginx yunohost-api yunohost-portal-api; do
