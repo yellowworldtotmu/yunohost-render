@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit the streams - MediaMTX</title>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #111; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  label { display: block; margin: 1rem 0 0.3rem; font-weight: 600; }
+  input, select, button { font: inherit; padding: 0.5rem; width: 100%; box-sizing: border-box; }
+  button { margin-top: 1rem; background: #111; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+  button:disabled { opacity: 0.6; }
+  #delete, #create { background: #555; margin-top: 0.5rem; }
+  pre { background: #f4f4f4; padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  .muted { color: #666; font-size: 0.9rem; }
+  #out { min-height: 1.5rem; }
+  a { color: #0645ad; }
+</style>
+</head>
+<body>
+<h1>Edit the streams</h1>
+<p class="muted">This page manages the MediaMTX streams. It runs on the same server as MediaMTX. This page is public on this test server, so anyone with the link can change the streams.</p>
+<label for="path">Stream</label>
+<select id="path"></select>
+<button id="delete" type="button">Delete this stream</button>
+<label for="newpath">New stream name</label>
+<input id="newpath" placeholder="stream1" autocomplete="off">
+<button id="create" type="button">Create a stream</button>
+<label for="type">Source</label>
+<select id="type">
+  <option value="test">Test pattern (demo)</option>
+  <option value="publisher">Wait for a publisher (OBS)</option>
+  <option value="url">Pull from a URL</option>
+</select>
+<label for="url">Source URL (for "Pull from a URL")</label>
+<input id="url" placeholder="rtsp://example.com/stream" autocomplete="off">
+<button id="save" type="button">Save the source</button>
+<pre id="out"></pre>
+<h2>Current source</h2>
+<pre id="current">Loading...</pre>
+<p><a id="player" href="/test/">Open the player</a> &middot; <a href="/obs">OBS link</a> &middot; <a href="/mediamtx-api/v3/paths/list">Stream API</a></p>
+<script>
+var PATH = 'test';
+var TEST_CMD = 'ffmpeg -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH';
+var $ = function (id) { return document.getElementById(id); };
+function show(text) { $('out').textContent = text; }
+async function pathStatus() {
+  try {
+    var r = await fetch('/mediamtx-api/v3/paths/list');
+    if (!r.ok) { return null; }
+    var d = await r.json();
+    var items = d.items || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].name === PATH) { return items[i]; }
+    }
+  } catch (e) {}
+  return null;
+}
+async function refreshPaths() {
+  try {
+    var r = await fetch('/mediamtx-api/v3/paths/list');
+    var d = await r.json();
+    var items = (d.items || []).filter(function (i) { return i.confName === i.name && i.available !== false; });
+    var names = items.map(function (i) { return i.name; });
+    if (names.indexOf(PATH) < 0) { PATH = names[0] || 'test'; }
+    $('path').innerHTML = names.map(function (n) { return '<option value="' + n + '">' + n + '</option>'; }).join('');
+    $('path').value = PATH;
+  } catch (e) { show('Cannot list the streams: ' + e.message); }
+}
+async function load() {
+  $('player').href = '/' + PATH + '/';
+  try {
+    var r = await fetch('/mediamtx-api/v3/config/paths/get/' + PATH);
+    if (!r.ok) { throw new Error('HTTP ' + r.status); }
+    var c = await r.json();
+    var p = await pathStatus();
+    var status = p ? (p.online ? 'online' : 'offline') : 'unknown';
+    $('current').textContent = 'stream: ' + PATH + '\nsource: ' + (c.source || '(none)') + '\nrunOnInit: ' + (c.runOnInit || '(none)') + '\nstatus: ' + status;
+    if (c.source && c.source !== 'publisher') { $('type').value = 'url'; $('url').value = c.source; }
+    else { $('type').value = c.runOnInit ? 'test' : 'publisher'; $('url').value = ''; }
+  } catch (e) {
+    $('current').textContent = 'Cannot read the current source: ' + e.message;
+  }
+}
+async function waitStatus() {
+  var want = $('type').value === 'url' ? $('url').value.trim() : 'publisher';
+  for (var i = 0; i < 12; i++) {
+    await new Promise(function (res) { setTimeout(res, 1000); });
+    var p = await pathStatus();
+    var s = p ? (p.online ? 'online' : 'offline') : 'unknown';
+    $('current').textContent = 'stream: ' + PATH + '\nsource: ' + want + '\nstatus: ' + s;
+    if (s === 'online') {
+      show('Saved. The stream is online (' + (p.source && p.source.type ? p.source.type : 'unknown') + ').');
+      await load();
+      return;
+    }
+  }
+  show('Saved. The stream is offline. Start a publisher or the test pattern.');
+  await load();
+}
+async function save() {
+  var type = $('type').value;
+  var url = $('url').value.trim();
+  if (type === 'url' && !url) { show('Enter a source URL.'); return; }
+  var body = type === 'url'
+    ? { source: url, runOnInit: '' }
+    : type === 'publisher'
+      ? { source: 'publisher', runOnInit: '' }
+      : { source: 'publisher', runOnInit: TEST_CMD };
+  show('Saving...');
+  $('save').disabled = true;
+  try {
+    var r = await fetch('/mediamtx-api/v3/config/paths/patch/' + PATH, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    var text = await r.text();
+    if (!r.ok) {
+      show('Error ' + r.status + ': ' + text);
+      $('save').disabled = false;
+      return;
+    }
+    show('Saved. Waiting for the stream...');
+    await waitStatus();
+  } catch (e) {
+    show('Error: ' + e.message);
+  }
+  $('save').disabled = false;
+}
+async function createPath() {
+  var name = $('newpath').value.trim();
+  if (!/^stream[0-9]{1,2}$/.test(name)) { show('Use stream1, stream2, ... for a new stream name.'); return; }
+  show('Creating ' + name + '...');
+  try {
+    var r = await fetch('/mediamtx-api/v3/config/paths/add/' + name, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: 'publisher' })
+    });
+    if (!r.ok) { show('Create error ' + r.status + ': ' + (await r.text())); return; }
+    PATH = name;
+    await refreshPaths();
+    await load();
+    show('Created ' + name + '. The player is /' + name + '/.');
+  } catch (e) { show('Create error: ' + e.message); }
+}
+async function deletePath() {
+  if (PATH === 'test' || PATH === 'obs' || PATH === 'gtv') { show('The test, OBS, and GTV streams cannot be deleted. Create and delete stream1, stream2, ...'); return; }
+  if (!confirm('Delete the stream ' + PATH + '?')) { return; }
+  show('Deleting ' + PATH + '...');
+  try {
+    var r = await fetch('/mediamtx-api/v3/config/paths/delete/' + PATH, { method: 'DELETE' });
+    if (!r.ok) { show('Delete error ' + r.status + ': ' + (await r.text())); return; }
+    show('Deleted ' + PATH + '.');
+    PATH = 'test';
+    await refreshPaths();
+    await load();
+  } catch (e) { show('Delete error: ' + e.message); }
+}
+$('path').addEventListener('change', function () { PATH = $('path').value; load(); });
+$('save').addEventListener('click', save);
+$('create').addEventListener('click', createPath);
+$('delete').addEventListener('click', deletePath);
+refreshPaths().then(load);
+</script>
+</body>
+</html>
