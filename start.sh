@@ -8,8 +8,13 @@ DOMAIN_NAME="${DOMAIN_NAME:-yunohost-manual.onrender.com}"
 ADMIN_PASS="${ADMIN_PASS:-YnhTest-2026-Render!x}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 DEBUG=/tmp/debug.txt
-ONLY_DEBUG=0
-[ "${1:-}" = "debug" ] && ONLY_DEBUG=1
+
+{
+  echo "=== YunoHost on Render ==="
+  echo "--- user create help ---"
+  timeout 30 yunohost user create -h 2>&1 | head -40
+  echo
+} >/tmp/help.txt 2>&1
 
 echo "=== YunoHost on Render: manual startup ==="
 
@@ -89,44 +94,45 @@ EOF
   echo "web target: $TARGET (local https code $CODE_HTTPS)"
 }
 
-if [ "$ONLY_DEBUG" != "1" ]; then
-  start_web
-  sleep 2
+start_web
+sleep 2
 
-  if [ ! -f /etc/yunohost/installed ]; then
-    echo "=== postinstall (takes about 5 minutes) ==="
-    timeout 600 yunohost tools postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns 2>&1 | tail -12
-    echo "installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
-  fi
+if [ ! -f /etc/yunohost/installed ]; then
+  echo "=== postinstall (takes about 5 minutes) ==="
+  timeout 600 yunohost tools postinstall -d "$DOMAIN_NAME" -p "$ADMIN_PASS" --ignore-dyndns 2>&1 | tail -12
+  echo "installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
 fi
 
-# Do not restart slapd: postinstall writes through the running slapd.
-pgrep -a slapd >/dev/null && echo "slapd still up" || echo "slapd is down"
-
+CREATE_OUT=/tmp/create.txt
+: >$CREATE_OUT
 USERS_JSON=$(timeout 60 yunohost user list --output-as json 2>/dev/null | head -c 400)
 echo "current users: $USERS_JSON"
 
 if [ "$USERS_JSON" = '{"users": {}}' ] || [ -z "$USERS_JSON" ]; then
-  echo "=== create admin user ==="
-  timeout 120 yunohost user create "$ADMIN_USER" -f "Render" -l "Admin" -m "admin@$DOMAIN_NAME" -p "$ADMIN_PASS" 2>&1 | tail -10
-  echo "after create: $(timeout 60 yunohost user list --output-as json 2>/dev/null | head -c 200)"
+  echo "=== create admin user, attempt 1 ==="
+  timeout 120 yunohost user create "$ADMIN_USER" -f "Render" -l "Admin" -m "admin@$DOMAIN_NAME" -p "$ADMIN_PASS" >>$CREATE_OUT 2>&1
+  echo "attempt 1 rc=$?" >>$CREATE_OUT
+
+  if [ "$(timeout 60 yunohost user list --output-as json 2>/dev/null | head -c 40)" = '{"users": {}}' ]; then
+    echo "=== create admin user, attempt 2 ===" >>$CREATE_OUT
+    timeout 120 yunohost user create -u "$ADMIN_USER" -f "Render" -l "Admin" -m "admin@$DOMAIN_NAME" -p "$ADMIN_PASS" >>$CREATE_OUT 2>&1
+    echo "attempt 2 rc=$?" >>$CREATE_OUT
+  fi
 fi
 
 {
+  cat /tmp/help.txt
+  echo "--- state ---"
   echo "installed: $( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
   echo "slapd: $(pgrep -x slapd >/dev/null && echo up || echo down)"
-  echo "--- versions ---"
-  timeout 60 yunohost tools versions 2>&1 | head -12
+  echo "--- user create output ---"
+  cat $CREATE_OUT
   echo "--- users ---"
   timeout 60 yunohost user list 2>&1 | head -20
   echo "--- json users ---"
   timeout 60 yunohost user list --output-as json 2>&1 | head -40
   echo "--- domains ---"
   timeout 60 yunohost domain list 2>&1 | head -10
-  echo "--- ssowat ---"
-  grep -E 'redirect_to_https|portal' /etc/ssowat/conf.json 2>/dev/null
-  echo "--- api log ---"
-  tail -n 20 /tmp/yunohost-api.log 2>/dev/null
 } >$DEBUG 2>&1
 chmod 644 $DEBUG
 
