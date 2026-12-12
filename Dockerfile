@@ -48,10 +48,13 @@ COPY start.sh /start.sh
 COPY systemctl-shim.py /usr/local/bin/systemctl-runtime
 COPY mediawiki-setup.sh /usr/local/bin/mediawiki-setup
 
+# Route /wiki to the wiki server before the YunoHost proxy.
+RUN sed -i 's|^        location / {|        location /wiki/ {\n            proxy_pass http://127.0.0.1:8080/;\n            proxy_set_header Host \$host;\n            proxy_set_header X-Forwarded-Proto https;\n        }\n        location / {|' /start.sh
+
 # Run the MediaWiki setup once at boot, before the keep-alive loop.
 RUN chmod +x /start.sh /usr/local/bin/systemctl-runtime /usr/local/bin/mediawiki-setup \
     && sed -i '/^# Keep the core services alive\./i /usr/local/bin/mediawiki-setup \&' /start.sh \
-    && grep -n 'mediawiki-setup' /start.sh
+    && grep -n 'mediawiki' /start.sh
 
 EXPOSE 10000
 
