@@ -4,7 +4,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Tools needed before the official installer runs.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl gnupg wget procps psmisc tini \
+        ca-certificates curl gnupg wget procps psmisc tini debconf \
+    && echo "resolvconf resolvconf/linkify-resolvconf boolean false" | debconf-set-selections \
     && rm -rf /var/lib/apt/lists/*
 
 # Debian package scripts call systemctl during apt install. Render gives no
