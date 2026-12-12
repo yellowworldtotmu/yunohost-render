@@ -46,6 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY start.sh /start.sh
 COPY systemctl-shim.py /usr/local/bin/systemctl-runtime
+COPY media /opt/mediamtx-media
 COPY mediawiki-setup.sh /usr/local/bin/mediawiki-setup
 
 # Route /wiki to the wiki server before the YunoHost proxy.
