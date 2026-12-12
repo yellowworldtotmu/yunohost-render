@@ -311,7 +311,7 @@ webrtcAddress: :8889
 webrtcAllowOrigins: ["*"]
 paths:
   test:
-    runOnInit: ffmpeg -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH
+    runOnInit: ffmpeg -hide_banner -loglevel error -re -stream_loop -1 -i /opt/mediamtx/test.mp4 -c copy -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH
     runOnInitRestart: yes
   obs:
     source: publisher
@@ -319,6 +319,10 @@ paths:
     source: publisher
   all_others:
 YML
+    # Encode the test clip once. Looping it with -c copy costs very little CPU.
+    ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc=size=640x480:rate=15 -t 10 \
+      -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 15 -bf 0 "$MTX_DIR/test.mp4" </dev/null \
+      || echo "test clip encode failed"
     cp "/opt/mediamtx-media/edit.html" "$MTX_DIR/edit.html"
     cp "/opt/mediamtx-media/obs.html" "$MTX_DIR/obs.html"
     cp "/opt/mediamtx-media/upload.py" "$MTX_DIR/upload.py"
