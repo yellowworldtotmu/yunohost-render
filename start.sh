@@ -83,7 +83,6 @@ http {
         location / {
             proxy_pass https://127.0.0.1;
             proxy_ssl_verify off;
-            proxy_http_version 1.1;
             proxy_set_header Host \$host;
             proxy_set_header X-Real-IP \$remote_addr;
             proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -286,7 +285,7 @@ YML
 </head>
 <body>
 <h1>Edit the stream</h1>
-<p class="muted">This page changes the source of the stream <code>test</code>. It runs on the same server as MediaMTX.</p>
+<p class="muted">This page changes the source of the stream <code>test</code>. It runs on the same server as MediaMTX. This page is public on this test server, so anyone with the link can change the stream.</p>
 <label for="type">Source</label>
 <select id="type">
   <option value="test">Test pattern (demo)</option>
@@ -304,16 +303,43 @@ var PATH = 'test';
 var TEST_CMD = 'ffmpeg -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH';
 var $ = function (id) { return document.getElementById(id); };
 function show(text) { $('out').textContent = text; }
+async function pathStatus() {
+  try {
+    var r = await fetch('/mediamtx-api/v3/paths/list');
+    if (!r.ok) { return null; }
+    var d = await r.json();
+    var items = d.items || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].name === PATH) { return items[i]; }
+    }
+  } catch (e) {}
+  return null;
+}
 async function load() {
   try {
     var r = await fetch('/mediamtx-api/v3/config/paths/get/' + PATH);
     if (!r.ok) { throw new Error('HTTP ' + r.status); }
     var c = await r.json();
-    $('current').textContent = 'source: ' + (c.source || '(none)') + '\nrunOnInit: ' + (c.runOnInit || '(none)');
+    var p = await pathStatus();
+    var status = p ? (p.online ? 'online' : 'offline') : 'unknown';
+    $('current').textContent = 'source: ' + (c.source || '(none)') + '\nrunOnInit: ' + (c.runOnInit || '(none)') + '\nstatus: ' + status;
     if (c.source && c.source !== 'publisher') { $('type').value = 'url'; $('url').value = c.source; }
   } catch (e) {
     $('current').textContent = 'Cannot read the current source: ' + e.message;
   }
+}
+async function waitStatus() {
+  for (var i = 0; i < 6; i++) {
+    var p = await pathStatus();
+    if (p && p.online) {
+      show('Saved. The stream is online' + (p.source && p.source.type ? ' (' + p.source.type + ')' : '') + '.');
+      await load();
+      return;
+    }
+    await new Promise(function (res) { setTimeout(res, 2000); });
+  }
+  show('Saved, but the stream is not online yet. The source may be unreachable.');
+  await load();
 }
 async function save() {
   var type = $('type').value;
@@ -331,8 +357,13 @@ async function save() {
       body: JSON.stringify(body)
     });
     var text = await r.text();
-    show(r.ok ? 'Saved. The stream restarts with the new source.' : 'Error ' + r.status + ': ' + text);
-    if (r.ok) { await load(); }
+    if (!r.ok) {
+      show('Error ' + r.status + ': ' + text);
+      $('save').disabled = false;
+      return;
+    }
+    show('Saved. Waiting for the stream...');
+    await waitStatus();
   } catch (e) {
     show('Error: ' + e.message);
   }
