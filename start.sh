@@ -112,7 +112,7 @@ if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
       fi
       sleep 0.5
     done ) &
-  systemctl start slapd
+  /usr/sbin/slapd -h "ldap:/// ldapi:///" -F /etc/ldap/slapd.d
   echo "slapd start returned"
   sleep 4
   systemctl stop slapd >/dev/null 2>&1 || true
