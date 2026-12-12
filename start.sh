@@ -7,6 +7,7 @@ DOMAIN_NAME="${DOMAIN_NAME:-yunohost-manual.onrender.com}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASS="${ADMIN_PASS:-YnhTest-2026-Render!x}"
 ADMIN_FULLNAME="${ADMIN_FULLNAME:-Render Admin}"
+SKIP_POSTINSTALL="${SKIP_POSTINSTALL:-1}"
 DEBUG=/tmp/debug.txt
 RENDER_CONF=/etc/render-nginx.conf
 RENDER_PID=/run/render-nginx.pid
@@ -97,6 +98,23 @@ echo "slapd start returned"
 sleep 2
 echo "slapd: $(systemctl is-active slapd 2>&1)"
 
+{
+  echo "--- runtime slapd config ---"
+  grep -r 'olcDbMaxSize\|olcDbCacheSize\|olcDbEnvFlags' /etc/ldap/slapd.d/ 2>&1
+  echo "--- ldap files ---"
+  ls -lh /var/lib/ldap/ 2>&1
+  echo "--- slapd status ---"
+  for p in $(pgrep -x slapd); do
+    echo "pid $p: $(grep -E 'VmRSS|VmSize|VmData' /proc/$p/status 2>/dev/null | tr '\n' ' ')"
+  done
+  echo "--- slapd maps (top) ---"
+  p=$(pgrep -x slapd | sort -n | tail -1)
+  pmap -x "$p" 2>&1 | sort -k3 -n | tail -12
+} >>"$DEBUG" 2>&1
+
+systemctl stop slapd >/dev/null 2>&1 || true
+sleep 1
+
 start_core_services() {
   for service in nslcd nginx yunohost-api yunohost-portal-api; do
     systemctl start "$service" || echo "start $service failed"
@@ -105,7 +123,10 @@ start_core_services() {
 
 # 512 MiB is tight. Do not start the Python APIs or nginx before the
 # postinstall. The postinstall starts nginx itself when it needs it.
-if [ ! -f /etc/yunohost/installed ]; then
+if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
+  POSTINSTALL_RC=99
+  echo "postinstall skipped for debug"
+elif [ ! -f /etc/yunohost/installed ]; then
   echo "=== postinstall (can take several minutes) ==="
   timeout 900 yunohost tools postinstall \
     -d "$DOMAIN_NAME" \
@@ -122,11 +143,15 @@ else
 fi
 
 # Postinstall may stop or restart services. Make sure they are up.
-start_core_services
+if [ "${SKIP_POSTINSTALL:-0}" != "1" ]; then
+  start_core_services
+fi
 start_render_proxy
 
 # Collect state for /debug.txt.
 {
+  echo
+  echo "=== state dump ==="
   echo "=== YunoHost 12 on Render ==="
   echo "date: $(date -u)"
   echo "debian: $(cat /etc/debian_version 2>/dev/null)"
@@ -158,8 +183,13 @@ start_render_proxy
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "api/installed -> %{http_code}\n" "https://127.0.0.1/yunohost/api/installed" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render api -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/installed" 2>&1
-} >"$DEBUG" 2>&1
+} >>"$DEBUG" 2>&1
 chmod 644 "$DEBUG"
+
+if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
+  echo "debug run: keeping the port open"
+  while true; do sleep 30; done
+fi
 
 # Keep the core services alive.
 trap 'echo stopping; exit 0' TERM INT
