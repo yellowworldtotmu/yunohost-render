@@ -9,6 +9,7 @@
   h1 { font-size: 1.4rem; }
   h2 { font-size: 1.1rem; margin-top: 2rem; }
   code { background: #f4f4f4; padding: 0.15rem 0.35rem; border-radius: 3px; word-break: break-all; }
+  pre { background: #f4f4f4; padding: 0.75rem; white-space: pre-wrap; word-break: break-all; }
   .muted { color: #666; font-size: 0.9rem; }
   li { margin: 0.4rem 0; }
   a { color: #0645ad; }
@@ -16,12 +17,16 @@
 </head>
 <body>
 <h1>Link OBS to GTV</h1>
-<p class="muted">Use OBS 30 or newer. Pick the channel. On this free service, use the upload. Direct OBS (RTMP or WHIP) cannot reach the server from the internet.</p>
+<p class="muted">Use OBS 30 or newer. Pick the channel. Live OBS needs a public TCP port. This server opens a tunnel and shows the address below. If the tunnel is down, use the upload.</p>
 <label for="channel">Channel</label>
 <select id="channel">
   <option value="gtv">GTV</option>
   <option value="obs">obs</option>
 </select>
+<h2>Live OBS (real stream)</h2>
+<p>In OBS: Settings &rarr; Stream &rarr; Service: <strong>Custom</strong>. Use this server address and stream key:</p>
+<pre id="live">Checking the tunnel...</pre>
+<p class="muted">The tunnel address changes when the server restarts. Reload this page to see the new one.</p>
 <h2>OBS WHIP (WebRTC)</h2>
 <ol>
 <li>In OBS: Settings &rarr; Stream &rarr; Service: <strong>WHIP</strong>.</li>
@@ -36,14 +41,14 @@
 <li>Stream key: <code id="key"></code></li>
 <li>Click Start Streaming. Open <a id="rtmp-player" href="/gtv/">the player</a>.</li>
 </ol>
-<h2>Upload an OBS recording (works now)</h2>
+<h2>Upload an OBS recording (fallback)</h2>
 <p>Record a video in OBS, then upload it here. The server plays it in a loop on the selected channel. This works on this free service. The file can be up to 500 MB. A larger file will fail.</p>
 <form id="upload">
   <input id="file" type="file" accept="video/*" required>
   <button type="submit">Upload and play</button>
 </form>
 <pre id="uploadout"></pre>
-<p class="muted">Important: this free Render service opens only one public HTTP port. The RTMP port 1935 and the WHIP media (UDP) stay inside the server. OBS on your computer cannot use them through the free plan. Use a VPS or a local MediaMTX for direct OBS, or upload the recording here.</p>
+<p class="muted">Important: this free Render service opens only one public HTTP port. The RTMP port 1935 and the WHIP media (UDP) stay inside the server. OBS on your computer cannot use them through the free plan. Use the tunnel address above, a VPS, or a local MediaMTX.</p>
 <p><a href="/edit">Manage the streams</a> &middot; <a href="/gtv/">GTV player</a> &middot; <a href="/obs/">obs player</a> &middot; <a href="/test/">Test player</a></p>
 <script>
 var $ = function (id) { return document.getElementById(id); };
@@ -72,6 +77,16 @@ $('upload').addEventListener('submit', async function (e) {
   } catch (err) { out.textContent = 'Error: ' + err.message; }
 });
 update();
+fetch('/broadcast.txt').then(function (r) { return r.text(); }).then(function (t) {
+  var live = document.getElementById('live');
+  if (t.indexOf('none') >= 0 || !t.trim()) {
+    live.textContent = 'The tunnel is not open now. Use the upload below.';
+  } else {
+    live.textContent = t.trim();
+  }
+}).catch(function () {
+  document.getElementById('live').textContent = 'Cannot read the tunnel address. Use the upload below.';
+});
 </script>
 </body>
 </html>
