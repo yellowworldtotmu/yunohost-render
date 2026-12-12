@@ -97,11 +97,16 @@ if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
     du -h /var/lib/ldap/* 2>&1
     echo "--- schema files ---"
     ls /etc/ldap/schema/ 2>&1 | head -20
+    echo "--- previous slapd log ---"
+    tail -60 /var/log/ynh-render/slapd.log 2>&1
+    echo "--- ldap dir sizes ---"
+    du -sh /etc/ldap/slapd.d /etc/ldap/schema /var/lib/ldap 2>&1
   } >>"$DEBUG" 2>&1
   ( while true; do
       p=$(pgrep -x slapd | sort -n | tail -1)
       if [ -n "$p" ]; then
         echo "SAMPLE pid=$p $(grep -E 'VmRSS|VmSize|VmData' /proc/$p/status 2>/dev/null | tr '\n' ' ')"
+        echo "HEAP $(grep '\[heap\]' /proc/$p/maps 2>/dev/null)"
         awk '/^[0-9a-f]/ {name=$0} /^Rss:/ {if ($2>5000) print "MAP", $2, name}' "/proc/$p/smaps" 2>/dev/null | sort -k2 -nr | head -5
       fi
       sleep 0.5
