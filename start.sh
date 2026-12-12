@@ -15,7 +15,7 @@ DEBUG=/tmp/debug.txt
 RENDER_CONF=/etc/render-nginx.conf
 RENDER_PID=/run/render-nginx.pid
 POSTINSTALL_LOG=/tmp/postinstall.log
-GTS_LOG=/tmp/gotosocial.log
+ADMINER_LOG=/tmp/adminer.log
 export PATH="/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 export MALLOC_ARENA_MAX=2
 
@@ -198,62 +198,19 @@ fi
 start_core_services
 start_render_proxy
 
-# Skip Adminer. GoToSocial needs the root domain with no other apps.
-ADMINER_RC=98
-echo "adminer skipped: GoToSocial needs the root domain"
-
-# Try GoToSocial from the catalog on the root domain.
-GTS_RC=99
+# Try Adminer from the catalog. This records the exact result.
+ADMINER_RC=99
 if [ -f /etc/yunohost/installed ]; then
-  echo "=== try GoToSocial from the catalog ==="
-  # Free memory for the install.
-  systemctl stop yunohost-api yunohost-portal-api 2>/dev/null || true
-  {
-    echo "--- before gotosocial ---"
-    echo "gts args: domain='$DOMAIN_NAME' admin='$ADMIN_USER' email='$ADMIN_USER@$DOMAIN_NAME' pass_len=${#ADMIN_PASS}"
-    free -m
-    cat /sys/fs/cgroup/memory.max 2>/dev/null || true
-  } >>"$DEBUG" 2>&1
-  # GoToSocial needs PostgreSQL before the app's database step.
-  {
-    echo "--- install and start postgres ---"
-    apt-get update >/dev/null 2>&1 || true
-    apt-get install -y --no-install-recommends postgresql postgresql-contrib 2>&1 | tail -10
-    PGVER=$(ls /etc/postgresql 2>/dev/null | head -1)
-    if [ -n "$PGVER" ]; then
-      pg_ctlcluster "$PGVER" main start 2>&1 || true
-    fi
-    for _ in $(seq 1 30); do
-      runuser -u postgres -- psql -tAc 'select 1' >/dev/null 2>&1 && break
-      sleep 1
-    done
-    runuser -u postgres -- psql -tAc 'select 1' 2>&1 || true
-  } >>"$DEBUG" 2>&1
-  (
-    while true; do
-      sleep 10
-      {
-        echo "--- gotosocial live $(date -u +%H:%M:%S) ---"
-        tail -25 "$GTS_LOG" 2>/dev/null
-        free -m
-        ps -eo pid,stat,rss,etime,cmd 2>/dev/null | grep -E 'gotosocial|psql|postgres|apt|dpkg' | grep -v grep | head -15
-      } >>"$DEBUG"
-    done
-  ) &
-  GTS_MON=$!
-  timeout -k 15 900 yunohost --debug app install gotosocial \
+  echo "=== try Adminer from the catalog ==="
+  timeout 600 yunohost app install adminer \
     -a "domain=$DOMAIN_NAME" \
-    -a "admin=renderadmin" \
-    -a "email=renderadmin@$DOMAIN_NAME" \
-    -a "password=$ADMIN_PASS" \
-    -a "accounts_registration_open=false" \
-    -a "accounts_reason_required=true" \
-    --force </dev/null 2>&1 | tee -a "$GTS_LOG"
-  GTS_RC=${PIPESTATUS[0]}
-  kill "$GTS_MON" 2>/dev/null || true
-  echo "gotosocial rc=$GTS_RC"
-  tail -60 "$GTS_LOG" 2>/dev/null
-  start_core_services
+    -a "path=/adminer" \
+    -a "init_main_permission=visitors" \
+    -a "admin=$ADMIN_USER" \
+    --force >"$ADMINER_LOG" 2>&1
+  ADMINER_RC=$?
+  echo "adminer rc=$ADMINER_RC"
+  tail -40 "$ADMINER_LOG"
 fi
 
 # Collect state for /debug.txt.
@@ -267,11 +224,10 @@ fi
   echo "installed: $( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
   echo "postinstall rc: $POSTINSTALL_RC"
   echo "adminer rc: $ADMINER_RC"
-  echo "gotosocial rc: $GTS_RC"
   echo "--- postinstall log (tail) ---"
   tail -60 "$POSTINSTALL_LOG" 2>/dev/null
-  echo "--- gotosocial log (tail) ---"
-  tail -150 "$GTS_LOG" 2>/dev/null
+  echo "--- adminer log (tail) ---"
+  tail -100 "$ADMINER_LOG" 2>/dev/null
   echo "--- pids ---"
   echo "slapd: $(pgrep -x slapd | tr '\n' ' ')"
   echo "nginx: $(cat /run/nginx.pid 2>/dev/null)"
@@ -279,7 +235,6 @@ fi
   echo "yunohost-api: $(pgrep -f '/usr/bin/yunohost-api -h 127.0.0.1 -p 6787' | tr '\n' ' ')"
   echo "portal-api: $(pgrep -f '/usr/bin/yunohost-portal-api -h 127.0.0.1 -p 6788' | tr '\n' ' ')"
   echo "nslcd: $(pgrep -x nslcd | tr '\n' ' ')"
-  echo "gotosocial: $(pgrep -x gotosocial | tr '\n' ' ')"
   echo "--- versions ---"
   dpkg-query -W -f='${Package} ${Version}\n' yunohost yunohost-admin yunohost-portal moulinette ssowat 2>/dev/null
   echo "--- domains ---"
@@ -287,17 +242,16 @@ fi
   echo "--- users ---"
   timeout 60 yunohost user list 2>&1 | head -20
   echo "--- apps ---"
-  timeout 120 yunohost app list --output-as json 2>&1 | head -c 3000
+  timeout 120 yunohost app list --output-as json 2>&1 | head -c 2000
   echo
   echo "--- disk ---"
   df -h / /var 2>&1 | head -5
   echo "--- page tests (local, Host header) ---"
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "admin -> %{http_code}\n" "https://127.0.0.1/yunohost/admin/" 2>&1
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "api/installed -> %{http_code}\n" "https://127.0.0.1/yunohost/api/installed" 2>&1
-  curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "root -> %{http_code}\n" "https://127.0.0.1/" 2>&1
+  curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "adminer -> %{http_code}\n" "https://127.0.0.1/adminer" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render api -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/installed" 2>&1
-  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render root -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
 } >>"$DEBUG" 2>&1
 chmod 644 "$DEBUG"
 
@@ -305,7 +259,7 @@ chmod 644 "$DEBUG"
 trap 'echo stopping; exit 0' TERM INT
 while true; do
   sleep 30
-  for service in slapd nginx yunohost-api yunohost-portal-api gotosocial; do
+  for service in slapd nginx yunohost-api yunohost-portal-api; do
     systemctl start "$service" >/dev/null 2>&1
   done
   if ! [ -f "$RENDER_PID" ] || ! kill -0 "$(cat "$RENDER_PID")" 2>/dev/null; then
