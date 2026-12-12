@@ -67,11 +67,28 @@ http {
             default_type text/html;
         }
         location = /test { return 302 /test/; }
-        location /test/ {
+        location = /obs {
+            alias /opt/mediamtx/obs.html;
+            default_type text/html;
+        }
+        location ~ ^/(gtv|test|obs|stream[0-9]+)/ {
             proxy_pass http://127.0.0.1:8888;
             proxy_http_version 1.1;
             proxy_set_header Host \$host;
             proxy_set_header X-Forwarded-Proto https;
+            proxy_read_timeout 300;
+        }
+        location = /obs-upload {
+            client_max_body_size 500m;
+            proxy_pass http://127.0.0.1:9996/upload;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$host;
+            proxy_read_timeout 300;
+        }
+        location /webrtc/ {
+            proxy_pass http://127.0.0.1:8889/;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$host;
             proxy_read_timeout 300;
         }
         location /mediamtx-api/ {
@@ -83,6 +100,7 @@ http {
         location / {
             proxy_pass https://127.0.0.1;
             proxy_ssl_verify off;
+            proxy_http_version 1.1;
             proxy_set_header Host \$host;
             proxy_set_header X-Real-IP \$remote_addr;
             proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
@@ -260,121 +278,16 @@ paths:
   test:
     runOnInit: ffmpeg -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH
     runOnInitRestart: yes
+  obs:
+    source: publisher
+  gtv:
+    source: publisher
   all_others:
 YML
-    cat >"$MTX_DIR/edit.html" <<'HTML'
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Edit the stream - MediaMTX</title>
-<style>
-  body { font-family: system-ui, Arial, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #111; }
-  h1 { font-size: 1.4rem; }
-  h2 { font-size: 1.1rem; margin-top: 2rem; }
-  label { display: block; margin: 1rem 0 0.3rem; font-weight: 600; }
-  input, select, button { font: inherit; padding: 0.5rem; width: 100%; box-sizing: border-box; }
-  button { margin-top: 1rem; background: #111; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
-  button:disabled { opacity: 0.6; }
-  pre { background: #f4f4f4; padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
-  .muted { color: #666; font-size: 0.9rem; }
-  #out { min-height: 1.5rem; }
-  a { color: #0645ad; }
-</style>
-</head>
-<body>
-<h1>Edit the stream</h1>
-<p class="muted">This page changes the source of the stream <code>test</code>. It runs on the same server as MediaMTX. This page is public on this test server, so anyone with the link can change the stream.</p>
-<label for="type">Source</label>
-<select id="type">
-  <option value="test">Test pattern (demo)</option>
-  <option value="url">Pull from a URL</option>
-</select>
-<label for="url">Source URL (for "Pull from a URL")</label>
-<input id="url" placeholder="rtsp://example.com/stream" autocomplete="off">
-<button id="save" type="button">Save the source</button>
-<pre id="out"></pre>
-<h2>Current source</h2>
-<pre id="current">Loading...</pre>
-<p><a href="/test/">Open the stream player</a> &middot; <a href="/mediamtx-api/v3/paths/list">Stream API</a></p>
-<script>
-var PATH = 'test';
-var TEST_CMD = 'ffmpeg -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH';
-var $ = function (id) { return document.getElementById(id); };
-function show(text) { $('out').textContent = text; }
-async function pathStatus() {
-  try {
-    var r = await fetch('/mediamtx-api/v3/paths/list');
-    if (!r.ok) { return null; }
-    var d = await r.json();
-    var items = d.items || [];
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].name === PATH) { return items[i]; }
-    }
-  } catch (e) {}
-  return null;
-}
-async function load() {
-  try {
-    var r = await fetch('/mediamtx-api/v3/config/paths/get/' + PATH);
-    if (!r.ok) { throw new Error('HTTP ' + r.status); }
-    var c = await r.json();
-    var p = await pathStatus();
-    var status = p ? (p.online ? 'online' : 'offline') : 'unknown';
-    $('current').textContent = 'source: ' + (c.source || '(none)') + '\nrunOnInit: ' + (c.runOnInit || '(none)') + '\nstatus: ' + status;
-    if (c.source && c.source !== 'publisher') { $('type').value = 'url'; $('url').value = c.source; }
-  } catch (e) {
-    $('current').textContent = 'Cannot read the current source: ' + e.message;
-  }
-}
-async function waitStatus() {
-  for (var i = 0; i < 6; i++) {
-    var p = await pathStatus();
-    if (p && p.online) {
-      show('Saved. The stream is online' + (p.source && p.source.type ? ' (' + p.source.type + ')' : '') + '.');
-      await load();
-      return;
-    }
-    await new Promise(function (res) { setTimeout(res, 2000); });
-  }
-  show('Saved, but the stream is not online yet. The source may be unreachable.');
-  await load();
-}
-async function save() {
-  var type = $('type').value;
-  var url = $('url').value.trim();
-  if (type === 'url' && !url) { show('Enter a source URL.'); return; }
-  var body = type === 'url'
-    ? { source: url, runOnInit: '' }
-    : { source: 'publisher', runOnInit: TEST_CMD };
-  show('Saving...');
-  $('save').disabled = true;
-  try {
-    var r = await fetch('/mediamtx-api/v3/config/paths/patch/' + PATH, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    var text = await r.text();
-    if (!r.ok) {
-      show('Error ' + r.status + ': ' + text);
-      $('save').disabled = false;
-      return;
-    }
-    show('Saved. Waiting for the stream...');
-    await waitStatus();
-  } catch (e) {
-    show('Error: ' + e.message);
-  }
-  $('save').disabled = false;
-}
-$('save').addEventListener('click', save);
-load();
-</script>
-</body>
-</html>
-HTML
+    cp "/opt/mediamtx-media/edit.html" "$MTX_DIR/edit.html"
+    cp "/opt/mediamtx-media/obs.html" "$MTX_DIR/obs.html"
+    cp "/opt/mediamtx-media/upload.py" "$MTX_DIR/upload.py"
+    nohup python3 "$MTX_DIR/upload.py" >"$MTX_DIR/upload.log" 2>&1 &
     "$MTX_DIR/mediamtx" "$MTX_DIR/mediamtx.yml" >"$MTX_LOG" 2>&1 &
     echo $! > /tmp/mediamtx.pid
     for _ in $(seq 1 20); do
@@ -389,6 +302,22 @@ HTML
       sleep 3
     done
     echo "mediamtx hls: $HLS_CODE"
+    timeout 30 ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f flv rtmp://127.0.0.1:1935/obs >/tmp/obs-pub.log 2>&1 &
+    OBS_PID=$!
+    sleep 6
+    OBS_HLS=$(curl -sL -c /tmp/obs.cookies -b /tmp/obs.cookies -o /dev/null -w '%{http_code}' http://127.0.0.1:8888/obs/index.m3u8)
+    echo "obs rtmp hls: $OBS_HLS"
+    kill "$OBS_PID" 2>/dev/null || true
+    timeout 30 ffmpeg -hide_banner -loglevel error -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f flv rtmp://127.0.0.1:1935/gtv >/tmp/gtv-pub.log 2>&1 &
+    GTV_PID=$!
+    sleep 6
+    GTV_HLS=$(curl -sL -c /tmp/gtv.cookies -b /tmp/gtv.cookies -o /dev/null -w '%{http_code}' http://127.0.0.1:8888/gtv/index.m3u8)
+    echo "gtv rtmp hls: $GTV_HLS"
+    kill "$GTV_PID" 2>/dev/null || true
+    CREATE_CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"source":"publisher"}' http://127.0.0.1:9997/v3/config/paths/add/stream1)
+    echo "create stream1: $CREATE_CODE"
+    DELETE_CODE=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X DELETE http://127.0.0.1:9997/v3/config/paths/delete/stream1)
+    echo "delete stream1: $DELETE_CODE"
     echo "mediamtx paths: $(curl -s -m 5 http://127.0.0.1:9997/v3/paths/list | head -c 400)"
     tail -20 "$MTX_LOG"
     [ "$HLS_CODE" = "200" ] && MTX_RC=0 || MTX_RC=2
@@ -443,20 +372,30 @@ fi
   curl -sL -m 30 -H "Host: $DOMAIN_NAME" -c /tmp/mtx.cookies -b /tmp/mtx.cookies -o /dev/null -w "render mediamtx hls -> %{http_code}\n" "http://127.0.0.1:$PORT/test/index.m3u8" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx page -> %{http_code}\n" "http://127.0.0.1:$PORT/test/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render edit -> %{http_code}\n" "http://127.0.0.1:$PORT/edit" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render obs -> %{http_code}\n" "http://127.0.0.1:$PORT/obs" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render obs player -> %{http_code}\n" "http://127.0.0.1:$PORT/obs/" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render gtv page -> %{http_code}\n" "http://127.0.0.1:$PORT/gtv/" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render gtv m3u8 -> %{http_code}\n" "http://127.0.0.1:$PORT/gtv/index.m3u8" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render obs-upload -> %{http_code}\n" -X POST "http://127.0.0.1:$PORT/obs-upload" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render api -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/installed" 2>&1
 } >>"$DEBUG" 2>&1
+sed -i 's/-p [^ ]*/-p ***/g' "$DEBUG" 2>/dev/null || true
 chmod 644 "$DEBUG"
 
 # Keep the core services alive.
 trap 'echo stopping; exit 0' TERM INT
 while true; do
   sleep 30
+  sed -i 's/-p [^ ]*/-p ***/g' "$DEBUG" 2>/dev/null || true
   for service in slapd nginx yunohost-api yunohost-portal-api; do
     systemctl start "$service" >/dev/null 2>&1
   done
   if ! pgrep -x mediamtx >/dev/null; then
     nohup "$MTX_DIR/mediamtx" "$MTX_DIR/mediamtx.yml" >>"$MTX_LOG" 2>&1 &
+  fi
+  if ! pgrep -f "$MTX_DIR/upload.py" >/dev/null; then
+    nohup python3 "$MTX_DIR/upload.py" >>"$MTX_DIR/upload.log" 2>&1 &
   fi
   if ! [ -f "$RENDER_PID" ] || ! kill -0 "$(cat "$RENDER_PID")" 2>/dev/null; then
     start_render_proxy >/dev/null 2>&1
