@@ -36,6 +36,22 @@ esac
 SHIM
 chmod +x /usr/local/bin/systemctl
 
+# YunoHost 4.0.8 asks for the v2 app catalog. The project removed it (404).
+# Point the code and the catalog config at the published v3 catalog instead.
+fix_app_catalog_url() {
+  for f in $(grep -rl "APPS_CATALOG_API_VERSION = 2" /usr/lib/python3/dist-packages/yunohost/ 2>/dev/null); do
+    sed -i 's/APPS_CATALOG_API_VERSION = 2/APPS_CATALOG_API_VERSION = 3/' "$f"
+    sed -i 's|https://app.yunohost.org/default|https://apps.yunohost.org/default|g' "$f"
+    echo "patched catalog url in $f"
+  done
+  if [ -f /etc/yunohost/apps_catalog.yml ]; then
+    sed -i 's|https://app.yunohost.org/default|https://apps.yunohost.org/default|g' /etc/yunohost/apps_catalog.yml
+  fi
+  rm -f /var/cache/yunohost/repo/default.json
+}
+fix_app_catalog_url >/tmp/catalog-fix.txt 2>&1
+cat /tmp/catalog-fix.txt
+
 mkdir -p /run/slapd /var/run/slapd /run/php /run/nginx
 
 if [ -f /etc/init.d/slapd ]; then
@@ -103,6 +119,36 @@ if [ ! -f /etc/yunohost/installed ]; then
   echo "installed=$( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
 fi
 
+# The v3 catalog is a plain JSON file. Put it in the cache so YunoHost does
+# not need to download it during the first page load.
+seed_app_catalog() {
+  mkdir -p /var/cache/yunohost/repo
+  if [ -s /var/cache/yunohost/repo/default.json ]; then
+    echo "catalog cache already exists"
+    return
+  fi
+  if curl -fsSL --max-time 120 https://apps.yunohost.org/default/v3/apps.json -o /tmp/apps-v3.json; then
+    python3 - <<'PY'
+import json
+d = json.load(open('/tmp/apps-v3.json'))
+d['from_api_version'] = 3
+with open('/var/cache/yunohost/repo/default.json', 'w') as f:
+    json.dump(d, f)
+print('seeded cached apps:', len(d['apps']))
+PY
+  else
+    echo "catalog seed download failed"
+  fi
+}
+seed_app_catalog
+
+CATALOG_OUT=/tmp/catalog.txt
+: >$CATALOG_OUT
+echo "=== app catalog update ===" >>$CATALOG_OUT
+timeout 300 yunohost app catalog --output-as json >>$CATALOG_OUT 2>&1
+echo "catalog rc=$?" >>$CATALOG_OUT
+tail -c 600 $CATALOG_OUT
+
 CREATE_OUT=/tmp/create.txt
 : >$CREATE_OUT
 USERS_JSON=$(timeout 60 yunohost user list --output-as json 2>/dev/null | head -c 400)
@@ -133,6 +179,21 @@ fi
   timeout 60 yunohost user list --output-as json 2>&1 | head -40
   echo "--- domains ---"
   timeout 60 yunohost domain list 2>&1 | head -10
+  echo "--- catalog fix ---"
+  cat /tmp/catalog-fix.txt
+  echo "--- app catalog (tail) ---"
+  tail -c 600 $CATALOG_OUT
+  echo
+  echo "--- catalog cache ---"
+  ls -l /var/cache/yunohost/repo 2>&1
+  python3 -c "import json;d=json.load(open('/var/cache/yunohost/repo/default.json'));print('cached apps:',len(d['apps']))" 2>&1
+  echo "--- ldap admin entry ---"
+  python3 -c "
+from yunohost.utils.ldap import _get_ldap_interface
+ldap = _get_ldap_interface()
+print(ldap.search('dc=yunohost,dc=org', '(uid=admin)', ['dn', 'uid', 'cn', 'objectClass']))
+print(ldap.search('ou=users,dc=yunohost,dc=org', '(uid=*)', ['dn', 'uid']))
+" 2>&1 | head -20
 } >$DEBUG 2>&1
 chmod 644 $DEBUG
 
