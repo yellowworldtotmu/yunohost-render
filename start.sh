@@ -16,6 +16,7 @@ RENDER_CONF=/etc/render-nginx.conf
 RENDER_PID=/run/render-nginx.pid
 POSTINSTALL_LOG=/tmp/postinstall.log
 ADMINER_LOG=/tmp/adminer.log
+MTX_LOG=/tmp/mediamtx.log
 export PATH="/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 export MALLOC_ARENA_MAX=2
 
@@ -60,6 +61,19 @@ http {
         location = /debug.txt {
             alias $DEBUG;
             default_type text/plain;
+        }
+        location /mediamtx/ {
+            proxy_pass http://127.0.0.1:8888/;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$host;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_read_timeout 300;
+        }
+        location /mediamtx-api/ {
+            proxy_pass http://127.0.0.1:9997/;
+            proxy_http_version 1.1;
+            proxy_set_header Host \$host;
+            proxy_read_timeout 300;
         }
         location / {
             proxy_pass https://127.0.0.1;
@@ -213,6 +227,60 @@ if [ -f /etc/yunohost/installed ]; then
   tail -40 "$ADMINER_LOG"
 fi
 
+# MediaMTX: a small media server. It runs as a plain process.
+MTX_RC=99
+MTX_DIR=/opt/mediamtx
+if [ -f /etc/yunohost/installed ]; then
+  echo "=== install MediaMTX ==="
+  apt-get update >/dev/null 2>&1 || true
+  apt-get install -y --no-install-recommends ffmpeg 2>&1 | tail -3
+  mkdir -p "$MTX_DIR"
+  curl -sL -m 180 https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_linux_amd64.tar.gz -o /tmp/mediamtx.tar.gz
+  tar -xzf /tmp/mediamtx.tar.gz -C "$MTX_DIR" 2>&1 | tail -3
+  if [ -x "$MTX_DIR/mediamtx" ]; then
+    cat >"$MTX_DIR/mediamtx.yml" <<'YML'
+logLevel: info
+api: yes
+apiAddress: :9997
+rtsp: yes
+rtspAddress: :8554
+rtmp: yes
+rtmpAddress: :1935
+hls: yes
+hlsAddress: :8888
+hlsAllowOrigin: '*'
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigin: '*'
+paths:
+  test:
+    runOnInit: ffmpeg -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH
+    runOnInitRestart: yes
+  all_others:
+YML
+    "$MTX_DIR/mediamtx" "$MTX_DIR/mediamtx.yml" >"$MTX_LOG" 2>&1 &
+    echo $! > /tmp/mediamtx.pid
+    for _ in $(seq 1 20); do
+      curl -s -m 2 -o /dev/null http://127.0.0.1:9997/v3/config/global/get && break
+      sleep 1
+    done
+    echo "mediamtx api: $(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:9997/v3/config/global/get)"
+    HLS_CODE=000
+    for _ in $(seq 1 6); do
+      HLS_CODE=$(curl -s -m 15 -o /dev/null -w '%{http_code}' http://127.0.0.1:8888/hls/test/index.m3u8)
+      [ "$HLS_CODE" = "200" ] && break
+      sleep 3
+    done
+    echo "mediamtx hls: $HLS_CODE"
+    echo "mediamtx paths: $(curl -s -m 5 http://127.0.0.1:9997/v3/paths/list | head -c 400)"
+    tail -20 "$MTX_LOG"
+    [ "$HLS_CODE" = "200" ] && MTX_RC=0 || MTX_RC=2
+  else
+    echo "mediamtx binary missing"
+    MTX_RC=3
+  fi
+fi
+
 # Collect state for /debug.txt.
 {
   echo
@@ -224,10 +292,13 @@ fi
   echo "installed: $( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
   echo "postinstall rc: $POSTINSTALL_RC"
   echo "adminer rc: $ADMINER_RC"
+  echo "mediamtx rc: $MTX_RC"
   echo "--- postinstall log (tail) ---"
   tail -60 "$POSTINSTALL_LOG" 2>/dev/null
   echo "--- adminer log (tail) ---"
   tail -100 "$ADMINER_LOG" 2>/dev/null
+  echo "--- mediamtx log (tail) ---"
+  tail -60 "$MTX_LOG" 2>/dev/null
   echo "--- pids ---"
   echo "slapd: $(pgrep -x slapd | tr '\n' ' ')"
   echo "nginx: $(cat /run/nginx.pid 2>/dev/null)"
@@ -235,6 +306,7 @@ fi
   echo "yunohost-api: $(pgrep -f '/usr/bin/yunohost-api -h 127.0.0.1 -p 6787' | tr '\n' ' ')"
   echo "portal-api: $(pgrep -f '/usr/bin/yunohost-portal-api -h 127.0.0.1 -p 6788' | tr '\n' ' ')"
   echo "nslcd: $(pgrep -x nslcd | tr '\n' ' ')"
+  echo "mediamtx: $(pgrep -x mediamtx | tr '\n' ' ')"
   echo "--- versions ---"
   dpkg-query -W -f='${Package} ${Version}\n' yunohost yunohost-admin yunohost-portal moulinette ssowat 2>/dev/null
   echo "--- domains ---"
@@ -250,6 +322,8 @@ fi
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "admin -> %{http_code}\n" "https://127.0.0.1/yunohost/admin/" 2>&1
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "api/installed -> %{http_code}\n" "https://127.0.0.1/yunohost/api/installed" 2>&1
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "adminer -> %{http_code}\n" "https://127.0.0.1/adminer" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx api -> %{http_code}\n" "http://127.0.0.1:$PORT/mediamtx-api/v3/config/global/get" 2>&1
+  curl -s -m 30 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx hls -> %{http_code}\n" "http://127.0.0.1:$PORT/mediamtx/hls/test/index.m3u8" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render api -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/installed" 2>&1
 } >>"$DEBUG" 2>&1
@@ -262,6 +336,9 @@ while true; do
   for service in slapd nginx yunohost-api yunohost-portal-api; do
     systemctl start "$service" >/dev/null 2>&1
   done
+  if ! pgrep -x mediamtx >/dev/null; then
+    nohup "$MTX_DIR/mediamtx" "$MTX_DIR/mediamtx.yml" >>"$MTX_LOG" 2>&1 &
+  fi
   if ! [ -f "$RENDER_PID" ] || ! kill -0 "$(cat "$RENDER_PID")" 2>/dev/null; then
     start_render_proxy >/dev/null 2>&1
   fi
