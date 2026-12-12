@@ -62,10 +62,13 @@ fi
 # Install MediaWiki once, then reuse it.
 if [ -n "$DB_HOST" ]; then
   # The settings live in the database too, so a new container gets them back.
-  if php /usr/local/bin/wiki-config.php get >"$MW_DIR/LocalSettings.php" 2>/dev/null \
-     && [ -s "$MW_DIR/LocalSettings.php" ]; then
+  # Use a temp file: a failed read must not leave an empty LocalSettings.php.
+  if php /usr/local/bin/wiki-config.php get >/tmp/wiki-settings.php 2>/dev/null \
+     && [ -s /tmp/wiki-settings.php ]; then
+    mv /tmp/wiki-settings.php "$MW_DIR/LocalSettings.php"
     echo "wiki settings restored from the database"
   else
+    rm -f /tmp/wiki-settings.php "$MW_DIR/LocalSettings.php"
     echo "=== install MediaWiki on postgres ==="
     php "$MW_DIR/maintenance/install.php" \
       --dbtype=postgres \
@@ -74,14 +77,23 @@ if [ -n "$DB_HOST" ]; then
       --dbname="$DB_NAME" \
       --dbuser="$DB_USER" \
       --dbpass="$DB_PASS" \
+      --dbssl \
       --lang=en \
       --pass="$ADMIN_PASS" \
       --server="https://$DOMAIN_NAME" \
       --scriptpath=/wiki \
       "Render Wiki" "$ADMIN_USER"
-    echo "install rc=$?"
+    POSTGRES_RC=$?
+    echo "postgres install rc=$POSTGRES_RC"
+    if [ "$POSTGRES_RC" -ne 0 ]; then
+      echo "the database did not work; using SQLite instead"
+      DB_HOST=""
+      rm -f "$MW_DIR/LocalSettings.php"
+    fi
   fi
-elif [ ! -f "$MW_DIR/LocalSettings.php" ]; then
+fi
+
+if [ -z "$DB_HOST" ] && [ ! -f "$MW_DIR/LocalSettings.php" ]; then
   echo "=== install MediaWiki on sqlite ==="
   php "$MW_DIR/maintenance/install.php" \
     --dbtype=sqlite \
