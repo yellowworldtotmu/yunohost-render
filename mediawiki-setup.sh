@@ -1,7 +1,9 @@
 #!/bin/bash
 # Run MediaWiki at /wiki.
-# MediaWiki runs on PHP's built-in server with SQLite. This is small enough
-# for the 512 MB free instance. No MariaDB and no PHP 8.3 are needed.
+# Two modes:
+#   - DATABASE_URL set: store the pages and the settings in that Postgres.
+#     The pages survive a restart.
+#   - DATABASE_URL empty: use SQLite in the container. The pages reset on restart.
 set -u
 LOG=/tmp/mediawiki.log
 # Also send the log to the container output, so the Render log shows it.
@@ -32,9 +34,55 @@ fi
 
 echo "php: $(php -v 2>&1 | head -1)"
 
-# Install MediaWiki once. SQLite keeps the data in one file.
-if [ ! -f "$MW_DIR/LocalSettings.php" ]; then
-  echo "=== install MediaWiki ==="
+# Read the database settings from DATABASE_URL, if it is set.
+DB_HOST=""
+DB_PORT="5432"
+DB_NAME=""
+DB_USER=""
+DB_PASS=""
+if [ -n "${DATABASE_URL:-}" ]; then
+  eval "$(python3 - <<'PY'
+import os, shlex, urllib.parse
+u = urllib.parse.urlparse(os.environ.get("DATABASE_URL", ""))
+vals = {
+    "DB_HOST": u.hostname or "",
+    "DB_PORT": str(u.port or 5432),
+    "DB_NAME": (u.path or "/").lstrip("/"),
+    "DB_USER": urllib.parse.unquote(u.username or ""),
+    "DB_PASS": urllib.parse.unquote(u.password or ""),
+}
+print("\n".join(k + "=" + shlex.quote(v) for k, v in vals.items()))
+PY
+)"
+  echo "database: postgres at ${DB_HOST:-?} / ${DB_NAME:-?}"
+else
+  echo "database: SQLite (temporary)"
+fi
+
+# Install MediaWiki once, then reuse it.
+if [ -n "$DB_HOST" ]; then
+  # The settings live in the database too, so a new container gets them back.
+  if php /usr/local/bin/wiki-config.php get >"$MW_DIR/LocalSettings.php" 2>/dev/null \
+     && [ -s "$MW_DIR/LocalSettings.php" ]; then
+    echo "wiki settings restored from the database"
+  else
+    echo "=== install MediaWiki on postgres ==="
+    php "$MW_DIR/maintenance/install.php" \
+      --dbtype=postgres \
+      --dbhost="$DB_HOST" \
+      --dbport="$DB_PORT" \
+      --dbname="$DB_NAME" \
+      --dbuser="$DB_USER" \
+      --dbpass="$DB_PASS" \
+      --lang=en \
+      --pass="$ADMIN_PASS" \
+      --server="https://$DOMAIN_NAME" \
+      --scriptpath=/wiki \
+      "Render Wiki" "$ADMIN_USER"
+    echo "install rc=$?"
+  fi
+elif [ ! -f "$MW_DIR/LocalSettings.php" ]; then
+  echo "=== install MediaWiki on sqlite ==="
   php "$MW_DIR/maintenance/install.php" \
     --dbtype=sqlite \
     --dbpath="$MW_DATA" \
@@ -44,11 +92,11 @@ if [ ! -f "$MW_DIR/LocalSettings.php" ]; then
     --scriptpath=/wiki \
     "Render Wiki" "$ADMIN_USER"
   echo "install rc=$?"
-  chmod 600 "$MW_DIR/LocalSettings.php" 2>/dev/null || true
 fi
+chmod 600 "$MW_DIR/LocalSettings.php" 2>/dev/null || true
 
 # Let the site find /wiki behind the HTTPS proxy.
-if ! grep -q 'Added by the Render start script' "$MW_DIR/LocalSettings.php"; then
+if ! grep -q 'Added by the Render start script' "$MW_DIR/LocalSettings.php" 2>/dev/null; then
 cat >>"$MW_DIR/LocalSettings.php" <<'PHP'
 
 # Added by the Render start script.
@@ -58,8 +106,22 @@ if ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && $_SERVER['HTTP_X_FORWARDED_P
 $wgServer = 'https://' . ( $_SERVER['HTTP_HOST'] ?? 'yunohost-manual.onrender.com' );
 $wgGroupPermissions['*']['edit'] = false;
 $wgGroupPermissions['*']['createpage'] = false;
-$wgSiteNotice = 'This wiki is temporary. It resets when the server restarts.';
 PHP
+  if [ -n "$DB_HOST" ]; then
+    echo '$wgDBssl = true;' >>"$MW_DIR/LocalSettings.php"
+    echo "\$wgSiteNotice = 'This wiki keeps its pages in a database.';" >>"$MW_DIR/LocalSettings.php"
+  else
+    echo "\$wgSiteNotice = 'This wiki is temporary. It resets when the server restarts.';" >>"$MW_DIR/LocalSettings.php"
+  fi
+fi
+
+# Save the settings in the database, so the next container finds them.
+if [ -n "$DB_HOST" ] && [ -s "$MW_DIR/LocalSettings.php" ]; then
+  if php /usr/local/bin/wiki-config.php save <"$MW_DIR/LocalSettings.php"; then
+    echo "wiki settings saved in the database"
+  else
+    echo "could not save the wiki settings"
+  fi
 fi
 
 # Start the wiki server if it is not running.
