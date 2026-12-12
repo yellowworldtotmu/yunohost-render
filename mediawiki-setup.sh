@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run MediaWiki at /wiki on the YunoHost vhost.
+# Run MediaWiki at /wiki on the front proxy.
 # MediaWiki runs on PHP's built-in server with SQLite. This is small enough
 # for the 512 MB free instance. No MariaDB and no PHP 8.3 are needed.
 set -u
@@ -21,6 +21,9 @@ fi
 MW_DIR=/opt/mediawiki
 MW_DATA=/var/lib/mediawiki
 mkdir -p "$MW_DATA"
+# The web root keeps the /wiki prefix, so MediaWiki sees the same URL.
+mkdir -p /opt/site
+ln -sfn "$MW_DIR" /opt/site/wiki
 
 if [ ! -f "$MW_DIR/index.php" ]; then
   echo "MediaWiki files are missing. Stop."
@@ -58,16 +61,16 @@ fi
 
 # Start the wiki server if it is not running.
 if ! pgrep -f 'php .*-S 127.0.0.1:8080' >/dev/null; then
-  nohup php -S 127.0.0.1:8080 -t "$MW_DIR" >>"$LOG" 2>&1 &
+  nohup php -S 127.0.0.1:8080 -t /opt/site >>"$LOG" 2>&1 &
   sleep 2
 fi
 
-echo "wiki local: $(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/index.php)"
+echo "wiki local: $(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/wiki/index.php)"
 
 # Keep the wiki server alive.
 while true; do
   sleep 60
   if ! pgrep -f 'php .*-S 127.0.0.1:8080' >/dev/null; then
-    nohup php -S 127.0.0.1:8080 -t "$MW_DIR" >>"$LOG" 2>&1 &
+    nohup php -S 127.0.0.1:8080 -t /opt/site >>"$LOG" 2>&1 &
   fi
 done
