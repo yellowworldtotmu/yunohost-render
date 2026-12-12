@@ -33,10 +33,11 @@ RUN curl -fsSL https://install.yunohost.org -o /tmp/install-yunohost.sh \
     && rm -f /tmp/install-yunohost.sh \
     && rm -rf /var/lib/apt/lists/* /var/log/apt/* /var/log/dpkg.log
 
-# MediaWiki runs on the PHP 8.2 that Debian 12 has, with SQLite.
+# MediaWiki runs on the PHP 8.2 that Debian 12 has, with SQLite or Postgres.
 # PHP 8.3 is not in this image, and MariaDB is too large for 512 MB.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        php8.2-cli php8.2-sqlite3 php8.2-mbstring php8.2-xml php8.2-intl php8.2-gd \
+        php8.2-cli php8.2-sqlite3 php8.2-pgsql php8.2-mbstring php8.2-xml \
+        php8.2-intl php8.2-gd \
     && curl -fsSL -o /tmp/mediawiki.tar.gz \
         https://releases.wikimedia.org/mediawiki/1.43/mediawiki-1.43.3.tar.gz \
     && tar -xzf /tmp/mediawiki.tar.gz -C /opt \
@@ -48,12 +49,14 @@ COPY start.sh /start.sh
 COPY systemctl-shim.py /usr/local/bin/systemctl-runtime
 COPY media /opt/mediamtx-media
 COPY mediawiki-setup.sh /usr/local/bin/mediawiki-setup
+COPY wiki-config.php /usr/local/bin/wiki-config.php
 
 # Route /wiki to the wiki server before the YunoHost proxy.
 RUN sed -i 's|^        location / {|        location /wiki/ {\n            proxy_pass http://127.0.0.1:8080;\n            proxy_set_header Host yunohost-manual.onrender.com;\n            proxy_set_header X-Forwarded-Proto https;\n        }\n        location / {|' /start.sh
 
 # Run the MediaWiki setup once at boot, before the keep-alive loop.
 RUN chmod +x /start.sh /usr/local/bin/systemctl-runtime /usr/local/bin/mediawiki-setup \
+    /usr/local/bin/wiki-config.php \
     && sed -i '/^# Keep the core services alive\./i /usr/local/bin/mediawiki-setup \&' /start.sh \
     && grep -n 'mediawiki' /start.sh
 
