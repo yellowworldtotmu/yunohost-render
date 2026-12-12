@@ -248,10 +248,10 @@ rtmp: yes
 rtmpAddress: :1935
 hls: yes
 hlsAddress: :8888
-hlsAllowOrigin: '*'
+hlsAllowOrigins: ["*"]
 webrtc: yes
 webrtcAddress: :8889
-webrtcAllowOrigin: '*'
+webrtcAllowOrigins: ["*"]
 paths:
   test:
     runOnInit: ffmpeg -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH
@@ -267,7 +267,7 @@ YML
     echo "mediamtx api: $(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:9997/v3/config/global/get)"
     HLS_CODE=000
     for _ in $(seq 1 6); do
-      HLS_CODE=$(curl -s -m 15 -o /dev/null -w '%{http_code}' http://127.0.0.1:8888/hls/test/index.m3u8)
+      HLS_CODE=$(curl -s -m 15 -o /dev/null -w '%{http_code}' http://127.0.0.1:8888/test/index.m3u8)
       [ "$HLS_CODE" = "200" ] && break
       sleep 3
     done
@@ -323,7 +323,8 @@ fi
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "api/installed -> %{http_code}\n" "https://127.0.0.1/yunohost/api/installed" 2>&1
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "adminer -> %{http_code}\n" "https://127.0.0.1/adminer" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx api -> %{http_code}\n" "http://127.0.0.1:$PORT/mediamtx-api/v3/config/global/get" 2>&1
-  curl -s -m 30 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx hls -> %{http_code}\n" "http://127.0.0.1:$PORT/mediamtx/hls/test/index.m3u8" 2>&1
+  curl -s -m 30 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx hls -> %{http_code}\n" "http://127.0.0.1:$PORT/mediamtx/test/index.m3u8" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx page -> %{http_code}\n" "http://127.0.0.1:$PORT/mediamtx/test" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render api -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/installed" 2>&1
 } >>"$DEBUG" 2>&1
