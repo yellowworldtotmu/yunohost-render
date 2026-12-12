@@ -17,16 +17,15 @@
 </head>
 <body>
 <h1>Link OBS to GTV</h1>
-<p class="muted">Use OBS 30 or newer. Pick the channel. Live OBS needs a public TCP port. This server opens a tunnel and shows the address below. If the tunnel is down, use the upload.</p>
+<p class="muted">Use OBS 30 or newer. Pick the channel. Live OBS needs a public TCP port. This free server has none. Use a TCP-capable host for live OBS, or use the upload.</p>
 <label for="channel">Channel</label>
 <select id="channel">
   <option value="gtv">GTV</option>
   <option value="obs">obs</option>
 </select>
 <h2>Live OBS (real stream)</h2>
-<p>In OBS: Settings &rarr; Stream &rarr; Service: <strong>Custom</strong>. Use this server address and stream key:</p>
-<pre id="live">Checking the tunnel...</pre>
-<p class="muted">The tunnel address changes when the server restarts. Reload this page to see the new one.</p>
+<pre id="live">Checking...</pre>
+<p class="muted">To use real OBS, run the files in <code>vps/</code> on a host with open TCP ports. Then add <code>PUBLIC_RTMP=YOUR-HOST:1935</code> to this Render service. This page then shows the live address.</p>
 <h2>OBS WHIP (WebRTC)</h2>
 <ol>
 <li>In OBS: Settings &rarr; Stream &rarr; Service: <strong>WHIP</strong>.</li>
@@ -80,12 +79,12 @@ update();
 fetch('/broadcast.txt').then(function (r) { return r.text(); }).then(function (t) {
   var live = document.getElementById('live');
   if (t.indexOf('none') >= 0 || !t.trim()) {
-    live.textContent = 'The tunnel is not open now. Use the upload below.';
+    live.textContent = 'Live OBS is not available on this free server. It has no public TCP port. Use a host with TCP ports (for example, a VPS with the files in vps/), or use the upload below.';
   } else {
     live.textContent = t.trim();
   }
 }).catch(function () {
-  document.getElementById('live').textContent = 'Cannot read the tunnel address. Use the upload below.';
+  document.getElementById('live').textContent = 'Cannot read the live address. Use the upload below.';
 });
 </script>
 </body>
