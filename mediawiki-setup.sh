@@ -1,6 +1,7 @@
 #!/bin/bash
-# Install MediaWiki at boot, after the YunoHost postinstall and the shim.
-# The packages come from the image; this script starts MariaDB and runs the app.
+# Run MediaWiki at /wiki on the YunoHost vhost.
+# MediaWiki runs on PHP's built-in server with SQLite. This is small enough
+# for the 512 MB free instance. No MariaDB and no PHP 8.3 are needed.
 set -u
 LOG=/tmp/mediawiki.log
 exec >>"$LOG" 2>&1
@@ -16,54 +17,71 @@ if [ ! -f /etc/yunohost/installed ]; then
   exit 1
 fi
 
-if yunohost app info mediawiki >/dev/null 2>&1; then
-  echo "MediaWiki is already installed."
-  exit 0
+MW_DIR=/opt/mediawiki
+MW_DATA=/var/lib/mediawiki
+mkdir -p "$MW_DATA"
+
+if [ ! -f "$MW_DIR/index.php" ]; then
+  echo "MediaWiki files are missing. Stop."
+  exit 1
 fi
 
-# Keep MariaDB small. The instance has 512 MB of RAM.
-mkdir -p /run/mysqld /etc/mysql/mariadb.conf.d
-chown mysql:mysql /run/mysqld 2>/dev/null || true
-cat >/etc/mysql/mariadb.conf.d/99-render.cnf <<'CNF'
-[mysqld]
-innodb_buffer_pool_size = 48M
-key_buffer_size = 8M
-max_connections = 40
-performance_schema = OFF
-table_open_cache = 128
-CNF
+echo "php: $(php -v 2>&1 | head -1)"
 
-echo "=== start mariadb ==="
-systemctl start mariadb
-PING=no
-for _ in $(seq 1 60); do
-  if mysqladmin ping --silent >/dev/null 2>&1; then
-    PING=yes
-    break
-  fi
+# Install MediaWiki once. SQLite keeps the data in one file.
+if [ ! -f "$MW_DIR/LocalSettings.php" ]; then
+  echo "=== install MediaWiki ==="
+  php "$MW_DIR/maintenance/install.php" \
+    --dbtype=sqlite \
+    --dbpath="$MW_DATA" \
+    --lang=en \
+    --pass="$ADMIN_PASS" \
+    --server="https://$DOMAIN_NAME" \
+    --scriptpath=/wiki \
+    "Render Wiki" "$ADMIN_USER"
+  echo "install rc=$?"
+  chmod 600 "$MW_DIR/LocalSettings.php" 2>/dev/null || true
+fi
+
+# Let the site find /wiki behind the HTTPS proxy.
+if ! grep -q 'Added by the Render start script' "$MW_DIR/LocalSettings.php"; then
+cat >>"$MW_DIR/LocalSettings.php" <<'PHP'
+
+# Added by the Render start script.
+if ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && $_SERVER['HTTP_X_FORWARDED_PROTO'] === 'https' ) {
+    $_SERVER['HTTPS'] = 'on';
+}
+$wgServer = 'https://' . ( $_SERVER['HTTP_HOST'] ?? 'yunohost-manual.onrender.com' );
+PHP
+fi
+
+# A small nginx file for the YunoHost vhost. YunoHost includes this folder.
+CONF_DIR="/etc/nginx/conf.d/$DOMAIN_NAME.d"
+mkdir -p "$CONF_DIR"
+cat >"$CONF_DIR/zz-mediawiki.conf" <<'CONF'
+location /wiki/ {
+    proxy_pass http://127.0.0.1:8080/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_read_timeout 300;
+}
+CONF
+
+# Start the wiki server if it is not running.
+if ! pgrep -f 'php .*-S 127.0.0.1:8080' >/dev/null; then
+  nohup php -S 127.0.0.1:8080 -t "$MW_DIR" >>"$LOG" 2>&1 &
   sleep 2
-done
-echo "mariadb ping: $PING"
-mysqladmin ping 2>&1 | head -1
-if [ "$PING" != "yes" ]; then
-  echo "MariaDB did not start. See /var/log/ynh-render/mariadb.log."
-  exit 2
 fi
+systemctl reload nginx >/dev/null 2>&1 || nginx -s reload >/dev/null 2>&1 || true
 
-echo "=== install MediaWiki ==="
-timeout -k 15 1200 yunohost app install mediawiki \
-  -a "domain=$DOMAIN_NAME" \
-  -a "path=/wiki" \
-  -a "init_main_permission=visitors" \
-  -a "language=en" \
-  -a "admin=$ADMIN_USER" \
-  -a "password=$ADMIN_PASS" \
-  -a "wiki_name=Render Wiki" \
-  --force
-echo "mediawiki rc=$?"
+echo "wiki local: $(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/index.php)"
+echo "wiki via yunohost: $(curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w '%{http_code}' "https://127.0.0.1/wiki/index.php")"
 
-# Keep MariaDB alive.
+# Keep the wiki server alive.
 while true; do
   sleep 60
-  systemctl start mariadb >/dev/null 2>&1
+  if ! pgrep -f 'php .*-S 127.0.0.1:8080' >/dev/null; then
+    nohup php -S 127.0.0.1:8080 -t "$MW_DIR" >>"$LOG" 2>&1 &
+  fi
 done
