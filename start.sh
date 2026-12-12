@@ -105,13 +105,25 @@ echo "slapd: $(systemctl is-active slapd 2>&1)"
 # Do not start nginx or the Python APIs before the postinstall.
 if [ ! -f /etc/yunohost/installed ]; then
   echo "=== postinstall (can take several minutes) ==="
-  timeout 900 yunohost tools postinstall \
+  (
+    while true; do
+      sleep 10
+      {
+        echo "--- live $(date -u +%H:%M:%S) ---"
+        tail -25 "$POSTINSTALL_LOG" 2>/dev/null
+        ps -eo pid,ppid,stat,etime,cmd 2>/dev/null | grep -E 'yunohost|python3|apt|slapd|nginx' | grep -v grep | head -25
+      } >>"$DEBUG"
+    done
+  ) &
+  MONITOR_PID=$!
+  timeout -k 15 900 yunohost tools postinstall \
     -d "$DOMAIN_NAME" \
     -u "$ADMIN_USER" \
     -F "$ADMIN_FULLNAME" \
     -p "$ADMIN_PASS" \
-    --ignore-dyndns --force-diskspace >"$POSTINSTALL_LOG" 2>&1
+    --ignore-dyndns --force-diskspace </dev/null >"$POSTINSTALL_LOG" 2>&1
   POSTINSTALL_RC=$?
+  kill "$MONITOR_PID" 2>/dev/null || true
   echo "postinstall rc=$POSTINSTALL_RC"
   tail -40 "$POSTINSTALL_LOG"
 else
