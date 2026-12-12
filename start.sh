@@ -90,9 +90,9 @@ start_core_services() {
     systemctl start "$service" || echo "start $service failed"
   done
 }
-start_core_services
-sleep 2
 
+# 512 MiB is tight. Do not start the Python APIs or nginx before the
+# postinstall. The postinstall starts nginx itself when it needs it.
 if [ ! -f /etc/yunohost/installed ]; then
   echo "=== postinstall (can take several minutes) ==="
   timeout 900 yunohost tools postinstall \
