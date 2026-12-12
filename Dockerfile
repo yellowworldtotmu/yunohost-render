@@ -33,11 +33,15 @@ RUN curl -fsSL https://install.yunohost.org -o /tmp/install-yunohost.sh \
     && rm -f /tmp/install-yunohost.sh \
     && rm -rf /var/lib/apt/lists/* /var/log/apt/* /var/log/dpkg.log
 
-# MediaWiki needs PHP and MariaDB. Install them at build time, where the
-# build host has more RAM than the 512 MB free instance.
+# MediaWiki runs on the PHP 8.2 that Debian 12 has, with SQLite.
+# PHP 8.3 is not in this image, and MariaDB is too large for 512 MB.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        mariadb-server php8.3-fpm php8.3-mysql php8.3-mbstring php8.3-xml \
-        php8.3-intl imagemagick diffutils acl \
+        php8.2-cli php8.2-sqlite3 php8.2-mbstring php8.2-xml php8.2-intl php8.2-gd \
+    && curl -fsSL -o /tmp/mediawiki.tar.gz \
+        https://releases.wikimedia.org/mediawiki/1.43/mediawiki-1.43.3.tar.gz \
+    && tar -xzf /tmp/mediawiki.tar.gz -C /opt \
+    && mv /opt/mediawiki-1.43.3 /opt/mediawiki \
+    && rm -f /tmp/mediawiki.tar.gz \
     && rm -rf /var/lib/apt/lists/*
 
 COPY start.sh /start.sh
