@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run MediaWiki at /wiki on the front proxy.
+# Run MediaWiki at /wiki.
 # MediaWiki runs on PHP's built-in server with SQLite. This is small enough
 # for the 512 MB free instance. No MariaDB and no PHP 8.3 are needed.
 set -u
@@ -56,12 +56,15 @@ if ( isset( $_SERVER['HTTP_X_FORWARDED_PROTO'] ) && $_SERVER['HTTP_X_FORWARDED_P
     $_SERVER['HTTPS'] = 'on';
 }
 $wgServer = 'https://' . ( $_SERVER['HTTP_HOST'] ?? 'yunohost-manual.onrender.com' );
+$wgGroupPermissions['*']['edit'] = false;
+$wgGroupPermissions['*']['createpage'] = false;
+$wgSiteNotice = 'This wiki is temporary. It resets when the server restarts.';
 PHP
 fi
 
 # Start the wiki server if it is not running.
 if ! pgrep -f 'php .*-S 127.0.0.1:8080' >/dev/null; then
-  nohup php -S 127.0.0.1:8080 -t /opt/site >>"$LOG" 2>&1 &
+  PHP_CLI_SERVER_WORKERS=4 nohup php -S 127.0.0.1:8080 -t /opt/site >>"$LOG" 2>&1 &
   sleep 2
 fi
 
@@ -71,6 +74,6 @@ echo "wiki local: $(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.
 while true; do
   sleep 60
   if ! pgrep -f 'php .*-S 127.0.0.1:8080' >/dev/null; then
-    nohup php -S 127.0.0.1:8080 -t /opt/site >>"$LOG" 2>&1 &
+    PHP_CLI_SERVER_WORKERS=4 nohup php -S 127.0.0.1:8080 -t /opt/site >>"$LOG" 2>&1 &
   fi
 done
