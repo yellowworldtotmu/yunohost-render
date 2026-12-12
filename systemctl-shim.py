@@ -73,6 +73,10 @@ def pids(name):
 
 
 def running(name):
+    name = normalize(name)
+    # No-op services are started by design, but have no process here.
+    if name in NOOP_SERVICES:
+        return True
     return bool(pids(name))
 
 
@@ -178,6 +182,8 @@ def start(name):
 
 def stop(name):
     name = normalize(name)
+    if name in NOOP_SERVICES:
+        return 0
     for pid in pids(name):
         try:
             os.kill(pid, signal.SIGTERM)
