@@ -23,7 +23,7 @@ NOOP_SERVICES = {
     "dnsmasq", "avahi-daemon", "ssh", "cron", "rsyslog",
     "unattended-upgrades", "udisks2", "haveged", "yunoprompt",
     "proc-hidepid", "yunomdns", "systemd-timesyncd", "ntp", "unscd",
-    "postgresql", "mariadb", "mysql", "redis-server",
+    "postgresql", "redis-server",
 }
 
 
@@ -63,6 +63,8 @@ def pids(name):
         return pgrep(r"/usr/bin/yunohost-api -h 127\.0\.0\.1 -p 6787", full=True)
     if name == "yunohost-portal-api":
         return pgrep(r"/usr/bin/yunohost-portal-api -h 127\.0\.0\.1 -p 6788", full=True)
+    if name in ("mariadb", "mysql"):
+        return pgrep("mariadbd") + pgrep("mysqld")
     m = re.match(r"php([0-9.]+)-fpm$", name)
     if m:
         pid = read_pid("/run/php/%s.pid" % name)
@@ -157,6 +159,26 @@ def start(name):
         ]
     elif name == "nslcd":
         cmd = ["/usr/sbin/nslcd"]
+    elif name in ("mariadb", "mysql"):
+        os.makedirs("/run/mysqld", exist_ok=True)
+        try:
+            import pwd as _pwd
+            ent = _pwd.getpwnam("mysql")
+            os.chown("/run/mysqld", ent.pw_uid, ent.pw_gid)
+        except Exception:
+            pass
+        if not os.path.exists("/var/lib/mysql/mysql"):
+            subprocess.call([
+                "/usr/bin/mariadb-install-db", "--user=mysql",
+                "--datadir=/var/lib/mysql",
+            ])
+        cmd = [
+            "/usr/sbin/mariadbd", "--user=mysql",
+            "--datadir=/var/lib/mysql",
+            "--socket=/run/mysqld/mysqld.sock",
+            "--pid-file=/run/mysqld/mysqld.pid",
+            "--bind-address=127.0.0.1",
+        ]
     elif re.match(r"php[0-9.]+-fpm$", name):
         version = name[3:-4]
         exe = "/usr/sbin/php-fpm" + version
