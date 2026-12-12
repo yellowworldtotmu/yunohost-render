@@ -102,6 +102,22 @@ systemctl start slapd
 sleep 2
 echo "slapd: $(systemctl is-active slapd 2>&1)"
 
+# The postinstall downloads every catalog logo with a 10s timeout each.
+# The catalog JSON is enough to install apps, so skip the logo download.
+CATALOG_PY=$(python3 -c 'import yunohost.app_catalog, inspect; print(inspect.getsourcefile(yunohost.app_catalog))' 2>/dev/null || true)
+if [ -n "${CATALOG_PY:-}" ] && [ -f "$CATALOG_PY" ]; then
+  python3 - "$CATALOG_PY" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path).read()
+needle = "        if len(logos_to_download) > 20:"
+if needle in src and "skip logo downloads" not in src:
+    src = src.replace(needle, "        continue  # skip logo downloads\n" + needle, 1)
+    open(path, "w").write(src)
+PY
+  echo "catalog logo download patched"
+fi
+
 # Do not start nginx or the Python APIs before the postinstall.
 if [ ! -f /etc/yunohost/installed ]; then
   echo "=== postinstall (can take several minutes) ==="
