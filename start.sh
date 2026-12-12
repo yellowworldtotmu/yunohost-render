@@ -91,7 +91,7 @@ if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
   echo "=== debug: start slapd with sampling ==="
   {
     echo "--- runtime slapd config (no start) ---"
-    grep -r 'olcDbMaxSize\|olcDbCacheSize\|olcDbEnvFlags\|olcSuffix' /etc/ldap/slapd.d/ 2>&1
+    grep -r 'olcDbMaxSize\|olcDbCacheSize\|olcDbEnvFlags\|olcSuffix\|olcThreads' /etc/ldap/slapd.d/ 2>&1
     echo "--- ldap files ---"
     ls -lh /var/lib/ldap/ 2>&1
     du -h /var/lib/ldap/* 2>&1
@@ -107,7 +107,8 @@ if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
       if [ -n "$p" ]; then
         echo "SAMPLE pid=$p $(grep -E 'VmRSS|VmSize|VmData' /proc/$p/status 2>/dev/null | tr '\n' ' ')"
         echo "HEAP $(grep '\[heap\]' /proc/$p/maps 2>/dev/null)"
-        awk '/^[0-9a-f]/ {name=$0} /^Rss:/ {if ($2>5000) print "MAP", $2, name}' "/proc/$p/smaps" 2>/dev/null | sort -k2 -nr | head -5
+        echo "NLWP $(ps -o nlwp= -p $p 2>/dev/null)"
+        pmap -x "$p" 2>/dev/null | sort -k2 -nr | head -6
       fi
       sleep 0.5
     done ) &
