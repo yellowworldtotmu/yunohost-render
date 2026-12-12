@@ -62,6 +62,10 @@ http {
             alias $DEBUG;
             default_type text/plain;
         }
+        location = /edit {
+            alias /opt/mediamtx/edit.html;
+            default_type text/html;
+        }
         location = /test { return 302 /test/; }
         location /test/ {
             proxy_pass http://127.0.0.1:8888;
@@ -259,6 +263,87 @@ paths:
     runOnInitRestart: yes
   all_others:
 YML
+    cat >"$MTX_DIR/edit.html" <<'HTML'
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit the stream - MediaMTX</title>
+<style>
+  body { font-family: system-ui, Arial, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; color: #111; }
+  h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.1rem; margin-top: 2rem; }
+  label { display: block; margin: 1rem 0 0.3rem; font-weight: 600; }
+  input, select, button { font: inherit; padding: 0.5rem; width: 100%; box-sizing: border-box; }
+  button { margin-top: 1rem; background: #111; color: #fff; border: 0; border-radius: 4px; cursor: pointer; }
+  button:disabled { opacity: 0.6; }
+  pre { background: #f4f4f4; padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  .muted { color: #666; font-size: 0.9rem; }
+  #out { min-height: 1.5rem; }
+  a { color: #0645ad; }
+</style>
+</head>
+<body>
+<h1>Edit the stream</h1>
+<p class="muted">This page changes the source of the stream <code>test</code>. It runs on the same server as MediaMTX.</p>
+<label for="type">Source</label>
+<select id="type">
+  <option value="test">Test pattern (demo)</option>
+  <option value="url">Pull from a URL</option>
+</select>
+<label for="url">Source URL (for "Pull from a URL")</label>
+<input id="url" placeholder="rtsp://example.com/stream" autocomplete="off">
+<button id="save" type="button">Save the source</button>
+<pre id="out"></pre>
+<h2>Current source</h2>
+<pre id="current">Loading...</pre>
+<p><a href="/test/">Open the stream player</a> &middot; <a href="/mediamtx-api/v3/paths/list">Stream API</a></p>
+<script>
+var PATH = 'test';
+var TEST_CMD = 'ffmpeg -re -f lavfi -i testsrc=size=640x480:rate=15 -c:v libx264 -preset ultrafast -tune zerolatency -f rtsp rtsp://127.0.0.1:8554/$MTX_PATH';
+var $ = function (id) { return document.getElementById(id); };
+function show(text) { $('out').textContent = text; }
+async function load() {
+  try {
+    var r = await fetch('/mediamtx-api/v3/config/paths/get/' + PATH);
+    if (!r.ok) { throw new Error('HTTP ' + r.status); }
+    var c = await r.json();
+    $('current').textContent = 'source: ' + (c.source || '(none)') + '\nrunOnInit: ' + (c.runOnInit || '(none)');
+    if (c.source && c.source !== 'publisher') { $('type').value = 'url'; $('url').value = c.source; }
+  } catch (e) {
+    $('current').textContent = 'Cannot read the current source: ' + e.message;
+  }
+}
+async function save() {
+  var type = $('type').value;
+  var url = $('url').value.trim();
+  if (type === 'url' && !url) { show('Enter a source URL.'); return; }
+  var body = type === 'url'
+    ? { source: url, runOnInit: '' }
+    : { source: 'publisher', runOnInit: TEST_CMD };
+  show('Saving...');
+  $('save').disabled = true;
+  try {
+    var r = await fetch('/mediamtx-api/v3/config/paths/patch/' + PATH, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    var text = await r.text();
+    show(r.ok ? 'Saved. The stream restarts with the new source.' : 'Error ' + r.status + ': ' + text);
+    if (r.ok) { await load(); }
+  } catch (e) {
+    show('Error: ' + e.message);
+  }
+  $('save').disabled = false;
+}
+$('save').addEventListener('click', save);
+load();
+</script>
+</body>
+</html>
+HTML
     "$MTX_DIR/mediamtx" "$MTX_DIR/mediamtx.yml" >"$MTX_LOG" 2>&1 &
     echo $! > /tmp/mediamtx.pid
     for _ in $(seq 1 20); do
@@ -326,6 +411,7 @@ fi
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx api -> %{http_code}\n" "http://127.0.0.1:$PORT/mediamtx-api/v3/config/global/get" 2>&1
   curl -sL -m 30 -H "Host: $DOMAIN_NAME" -c /tmp/mtx.cookies -b /tmp/mtx.cookies -o /dev/null -w "render mediamtx hls -> %{http_code}\n" "http://127.0.0.1:$PORT/test/index.m3u8" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx page -> %{http_code}\n" "http://127.0.0.1:$PORT/test/" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render edit -> %{http_code}\n" "http://127.0.0.1:$PORT/edit" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render api -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/installed" 2>&1
 } >>"$DEBUG" 2>&1
