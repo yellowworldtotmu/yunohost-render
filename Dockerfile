@@ -33,10 +33,21 @@ RUN curl -fsSL https://install.yunohost.org -o /tmp/install-yunohost.sh \
     && rm -f /tmp/install-yunohost.sh \
     && rm -rf /var/lib/apt/lists/* /var/log/apt/* /var/log/dpkg.log
 
+# MediaWiki needs PHP and MariaDB. Install them at build time, where the
+# build host has more RAM than the 512 MB free instance.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        mariadb-server php8.3-fpm php8.3-mysql php8.3-mbstring php8.3-xml \
+        php8.3-intl imagemagick diffutils acl \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY start.sh /start.sh
-COPY media /opt/mediamtx-media
 COPY systemctl-shim.py /usr/local/bin/systemctl-runtime
-RUN chmod +x /start.sh /usr/local/bin/systemctl-runtime
+COPY mediawiki-setup.sh /usr/local/bin/mediawiki-setup
+
+# Run the MediaWiki setup once at boot, before the keep-alive loop.
+RUN chmod +x /start.sh /usr/local/bin/systemctl-runtime /usr/local/bin/mediawiki-setup \
+    && sed -i '/^# Keep the core services alive\./i /usr/local/bin/mediawiki-setup \&' /start.sh \
+    && grep -n 'mediawiki-setup' /start.sh
 
 EXPOSE 10000
 
