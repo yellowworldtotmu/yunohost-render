@@ -199,20 +199,9 @@ fi
 start_core_services
 start_render_proxy
 
-# Try Adminer from the catalog. This records the exact result.
-ADMINER_RC=99
-if [ -f /etc/yunohost/installed ]; then
-  echo "=== try Adminer from the catalog ==="
-  timeout 600 yunohost app install adminer \
-    -a "domain=$DOMAIN_NAME" \
-    -a "path=/adminer" \
-    -a "init_main_permission=visitors" \
-    -a "admin=$ADMIN_USER" \
-    --force >"$ADMINER_LOG" 2>&1
-  ADMINER_RC=$?
-  echo "adminer rc=$ADMINER_RC"
-  tail -40 "$ADMINER_LOG"
-fi
+# Skip Adminer in this test. Mastodon needs a domain with no other apps.
+ADMINER_RC=98
+echo "adminer skipped: Mastodon needs the dedicated domain"
 
 # Try Mastodon from the catalog. This is a one-time test.
 MASTODON_RC=99
