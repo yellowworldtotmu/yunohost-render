@@ -102,6 +102,10 @@ systemctl start slapd
 sleep 2
 echo "slapd: $(systemctl is-active slapd 2>&1)"
 
+echo "=== start nslcd (needed for the admins LDAP group) ==="
+systemctl start nslcd
+echo "nslcd: $(systemctl is-active nslcd 2>&1)"
+
 # The postinstall downloads every catalog logo with a 10s timeout each.
 # The catalog JSON is enough to install apps, so skip the logo download.
 CATALOG_PY=$(python3 -c 'import yunohost.app_catalog, inspect; print(inspect.getsourcefile(yunohost.app_catalog))' 2>/dev/null || true)
@@ -145,6 +149,49 @@ if [ ! -f /etc/yunohost/installed ]; then
 else
   POSTINSTALL_RC=0
   echo "postinstall already done"
+fi
+
+# YunoHost reads service status through the systemd DBus, which does not
+# exist here. Fall back to the systemctl shim.
+SERVICE_PY=$(python3 -c 'import yunohost.service, inspect; print(inspect.getsourcefile(yunohost.service))' 2>/dev/null || true)
+if [ -n "${SERVICE_PY:-}" ] && [ -f "$SERVICE_PY" ]; then
+  python3 - "$SERVICE_PY" <<'PY'
+import sys
+path = sys.argv[1]
+src = open(path).read()
+if "render_service_status_fallback" not in src:
+    src += '''
+
+# render_service_status_fallback: no systemd DBus in this container.
+_render_real_get_service_information_from_systemd = _get_service_information_from_systemd
+
+def _get_service_information_from_systemd(service):
+    try:
+        return _render_real_get_service_information_from_systemd(service)
+    except Exception:
+        import subprocess as _render_sp
+        name = service[:-8] if service.endswith(".service") else service
+        try:
+            active = _render_sp.run(
+                ["systemctl", "is-active", name],
+                stdout=_render_sp.DEVNULL, stderr=_render_sp.DEVNULL,
+            ).returncode == 0
+        except Exception:
+            active = False
+        return (
+            {
+                "LoadState": "loaded",
+                "SubState": "running" if active else "dead",
+                "UnitFileState": "enabled",
+                "Description": name,
+                "StateChangeTimestamp": 0,
+            },
+            {},
+        )
+'''
+    open(path, "w").write(src)
+PY
+  echo "service status fallback patched"
 fi
 
 # Postinstall may stop or restart services. Make sure they are up.
