@@ -34,6 +34,7 @@ RUN curl -fsSL https://install.yunohost.org -o /tmp/install-yunohost.sh \
     && rm -rf /var/lib/apt/lists/* /var/log/apt/* /var/log/dpkg.log
 
 COPY start.sh /start.sh
+COPY media /opt/mediamtx-media
 COPY systemctl-shim.py /usr/local/bin/systemctl-runtime
 RUN chmod +x /start.sh /usr/local/bin/systemctl-runtime
 
