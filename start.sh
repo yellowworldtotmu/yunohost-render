@@ -16,6 +16,7 @@ RENDER_CONF=/etc/render-nginx.conf
 RENDER_PID=/run/render-nginx.pid
 POSTINSTALL_LOG=/tmp/postinstall.log
 ADMINER_LOG=/tmp/adminer.log
+MASTODON_LOG=/tmp/mastodon.log
 export PATH="/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 export MALLOC_ARENA_MAX=2
 
@@ -213,6 +214,61 @@ if [ -f /etc/yunohost/installed ]; then
   tail -40 "$ADMINER_LOG"
 fi
 
+# Try Mastodon from the catalog. This is a one-time test.
+MASTODON_RC=99
+if [ -f /etc/yunohost/installed ]; then
+  echo "=== try Mastodon from the catalog ==="
+  # Free memory for the heavy build.
+  systemctl stop yunohost-api yunohost-portal-api 2>/dev/null || true
+  systemctl stop php8.2-fpm 2>/dev/null || true
+  {
+    echo "--- before mastodon ---"
+    free -m
+    cat /sys/fs/cgroup/memory.max 2>/dev/null || true
+    dpkg-query -W -f='${Package} ${Version}\n' postgresql redis-server ruby nodejs 2>&1 || true
+    pg_lsclusters 2>&1 || true
+    redis-cli ping 2>&1 || true
+  } >>"$DEBUG" 2>&1
+  # Mastodon needs Postgres and Redis. Start them when the apt step installs them.
+  (
+    for _ in $(seq 1 240); do
+      PGVER=$(ls /etc/postgresql 2>/dev/null | head -1)
+      if [ -n "$PGVER" ]; then
+        pg_ctlcluster "$PGVER" main start 2>/dev/null || true
+      fi
+      if [ -f /etc/redis/redis.conf ]; then
+        redis-server /etc/redis/redis.conf --daemonize yes 2>/dev/null || true
+      fi
+      sleep 5
+    done
+  ) >>"$DEBUG" 2>&1 &
+  DB_WATCH_PID=$!
+  (
+    while true; do
+      sleep 10
+      {
+        echo "--- mastodon live $(date -u +%H:%M:%S) ---"
+        tail -25 "$MASTODON_LOG" 2>/dev/null
+        free -m
+        ps -eo pid,stat,rss,etime,cmd 2>/dev/null | grep -E 'ruby|node|bundle|gem|psql|postgres|redis|mastodon|apt|dpkg' | grep -v grep | head -20
+      } >>"$DEBUG"
+    done
+  ) &
+  MASTODON_MON=$!
+  timeout -k 15 1200 yunohost app install mastodon \
+    -a "domain=$DOMAIN_NAME" \
+    -a "admin=$ADMIN_USER" \
+    -a "language=en_EN" \
+    -a "init_main_permission=visitors" \
+    --force </dev/null 2>&1 | tee -a "$MASTODON_LOG"
+  MASTODON_RC=${PIPESTATUS[0]}
+  kill "$MASTODON_MON" "$DB_WATCH_PID" 2>/dev/null || true
+  echo "mastodon rc=$MASTODON_RC"
+  tail -60 "$MASTODON_LOG" 2>/dev/null
+  start_core_services
+  systemctl start php8.2-fpm 2>/dev/null || true
+fi
+
 # Collect state for /debug.txt.
 {
   echo
@@ -224,10 +280,13 @@ fi
   echo "installed: $( [ -f /etc/yunohost/installed ] && echo yes || echo no )"
   echo "postinstall rc: $POSTINSTALL_RC"
   echo "adminer rc: $ADMINER_RC"
+  echo "mastodon rc: $MASTODON_RC"
   echo "--- postinstall log (tail) ---"
   tail -60 "$POSTINSTALL_LOG" 2>/dev/null
   echo "--- adminer log (tail) ---"
   tail -100 "$ADMINER_LOG" 2>/dev/null
+  echo "--- mastodon log (tail) ---"
+  tail -150 "$MASTODON_LOG" 2>/dev/null
   echo "--- pids ---"
   echo "slapd: $(pgrep -x slapd | tr '\n' ' ')"
   echo "nginx: $(cat /run/nginx.pid 2>/dev/null)"
@@ -242,7 +301,7 @@ fi
   echo "--- users ---"
   timeout 60 yunohost user list 2>&1 | head -20
   echo "--- apps ---"
-  timeout 120 yunohost app list --output-as json 2>&1 | head -c 2000
+  timeout 120 yunohost app list --output-as json 2>&1 | head -c 3000
   echo
   echo "--- disk ---"
   df -h / /var 2>&1 | head -5
@@ -250,8 +309,10 @@ fi
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "admin -> %{http_code}\n" "https://127.0.0.1/yunohost/admin/" 2>&1
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "api/installed -> %{http_code}\n" "https://127.0.0.1/yunohost/api/installed" 2>&1
   curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "adminer -> %{http_code}\n" "https://127.0.0.1/adminer" 2>&1
+  curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "mastodon -> %{http_code}\n" "https://127.0.0.1/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render admin -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/admin/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render api -> %{http_code}\n" "http://127.0.0.1:$PORT/yunohost/api/installed" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mastodon -> %{http_code}\n" "http://127.0.0.1:$PORT/" 2>&1
 } >>"$DEBUG" 2>&1
 chmod 644 "$DEBUG"
 
