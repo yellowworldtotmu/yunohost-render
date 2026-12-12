@@ -59,6 +59,8 @@ http {
     client_max_body_size 512m;
     proxy_read_timeout 3600;
     proxy_send_timeout 3600;
+    absolute_redirect off;
+    port_in_redirect off;
     server {
         listen $PORT;
         server_name _;
