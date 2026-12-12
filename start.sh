@@ -229,20 +229,25 @@ if [ -f /etc/yunohost/installed ]; then
     pg_lsclusters 2>&1 || true
     redis-cli ping 2>&1 || true
   } >>"$DEBUG" 2>&1
-  # Mastodon needs Postgres and Redis. Start them when the apt step installs them.
-  (
-    for _ in $(seq 1 240); do
-      PGVER=$(ls /etc/postgresql 2>/dev/null | head -1)
-      if [ -n "$PGVER" ]; then
-        pg_ctlcluster "$PGVER" main start 2>/dev/null || true
-      fi
-      if [ -f /etc/redis/redis.conf ]; then
-        redis-server /etc/redis/redis.conf --daemonize yes 2>/dev/null || true
-      fi
-      sleep 5
+  # Mastodon needs Postgres and Redis before the app's database step.
+  {
+    echo "--- install and start postgres/redis ---"
+    apt-get update >/dev/null 2>&1 || true
+    apt-get install -y --no-install-recommends postgresql redis-server 2>&1 | tail -20
+    PGVER=$(ls /etc/postgresql 2>/dev/null | head -1)
+    if [ -n "$PGVER" ]; then
+      pg_ctlcluster "$PGVER" main start 2>&1 || true
+    fi
+    if [ -f /etc/redis/redis.conf ]; then
+      redis-server /etc/redis/redis.conf --daemonize yes 2>&1 || true
+    fi
+    for _ in $(seq 1 30); do
+      runuser -u postgres -- psql -tAc 'select 1' >/dev/null 2>&1 && break
+      sleep 1
     done
-  ) >>"$DEBUG" 2>&1 &
-  DB_WATCH_PID=$!
+    runuser -u postgres -- psql -tAc 'select 1' 2>&1 || true
+    redis-cli ping 2>&1 || true
+  } >>"$DEBUG" 2>&1
   (
     while true; do
       sleep 10
@@ -262,7 +267,7 @@ if [ -f /etc/yunohost/installed ]; then
     -a "init_main_permission=visitors" \
     --force </dev/null 2>&1 | tee -a "$MASTODON_LOG"
   MASTODON_RC=${PIPESTATUS[0]}
-  kill "$MASTODON_MON" "$DB_WATCH_PID" 2>/dev/null || true
+  kill "$MASTODON_MON" 2>/dev/null || true
   echo "mastodon rc=$MASTODON_RC"
   tail -60 "$MASTODON_LOG" 2>/dev/null
   start_core_services
