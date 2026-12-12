@@ -13,6 +13,7 @@ RENDER_CONF=/etc/render-nginx.conf
 RENDER_PID=/run/render-nginx.pid
 POSTINSTALL_LOG=/tmp/postinstall.log
 export PATH="/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+export MALLOC_ARENA_MAX=2
 
 echo "=== YunoHost 12 on Render: manual startup ==="
 
@@ -80,12 +81,6 @@ echo "=== open the Render port first ==="
 start_render_proxy
 sleep 1
 curl -s -m 5 -o /dev/null -w "render healthz -> %{http_code}\n" "http://127.0.0.1:$PORT/healthz" || true
-
-( while true; do
-    echo "MEM $(date -u +%H:%M:%S) $(free -m | awk '/Mem:/{print "used="$3" free="$4" cache="$6}') "
-    ps -eo rss,comm --sort=-rss | head -8
-    sleep 2
-  done ) &
 
 # The default 100 MB LDAP map is large for a 512 MiB instance.
 for f in $(grep -rl 'olcDbMaxSize: 104857600' /etc/ldap/slapd.d 2>/dev/null); do
