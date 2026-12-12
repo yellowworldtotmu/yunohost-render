@@ -69,6 +69,11 @@ http {
             alias $DEBUG;
             default_type text/plain;
         }
+        location = /broadcast.txt {
+            alias /tmp/broadcast.txt;
+            default_type text/plain;
+            add_header Cache-Control "no-store";
+        }
         location = /edit {
             auth_basic "YunoHost admin";
             auth_basic_user_file /etc/render-edit.htpasswd;
@@ -298,6 +303,19 @@ YML
     cp "/opt/mediamtx-media/obs.html" "$MTX_DIR/obs.html"
     cp "/opt/mediamtx-media/upload.py" "$MTX_DIR/upload.py"
     nohup python3 "$MTX_DIR/upload.py" >"$MTX_DIR/upload.log" 2>&1 &
+    # Real OBS needs a public TCP port. Render gives only one HTTP port,
+    # so open a TCP tunnel to bore.pub and show that address to the broadcaster.
+    curl -sL -m 90 https://github.com/ekzhang/bore/releases/download/v0.6.0/bore-v0.6.0-x86_64-unknown-linux-musl.tar.gz -o /tmp/bore.tar.gz
+    tar -xzf /tmp/bore.tar.gz -C /usr/local/bin bore 2>/dev/null || true
+    chmod +x /usr/local/bin/bore 2>/dev/null || true
+    nohup /usr/local/bin/bore local 1935 --to bore.pub >/tmp/bore.log 2>&1 &
+    BORE_ADDR=none
+    for _ in $(seq 1 12); do
+      BORE_ADDR=$(grep -o 'bore.pub:[0-9]*' /tmp/bore.log | tail -1)
+      [ -n "$BORE_ADDR" ] && break
+      sleep 1
+    done
+    printf 'rtmp://%s/\nstream key: gtv\n' "${BORE_ADDR:-none}" >/tmp/broadcast.txt
     "$MTX_DIR/mediamtx" "$MTX_DIR/mediamtx.yml" >"$MTX_LOG" 2>&1 &
     echo $! > /tmp/mediamtx.pid
     for _ in $(seq 1 20); do
@@ -349,6 +367,9 @@ fi
   echo "postinstall rc: $POSTINSTALL_RC"
   echo "adminer rc: $ADMINER_RC"
   echo "mediamtx rc: $MTX_RC"
+  echo "bore rtmp: $(head -1 /tmp/broadcast.txt 2>/dev/null)"
+  echo "--- bore log ---"
+  tail -10 /tmp/bore.log 2>/dev/null
   echo "--- postinstall log (tail) ---"
   tail -60 "$POSTINSTALL_LOG" 2>/dev/null
   echo "--- adminer log (tail) ---"
@@ -384,6 +405,7 @@ fi
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render edit (no login) -> %{http_code}\n" "http://127.0.0.1:$PORT/edit" 2>&1
   curl -s -m 20 -u "$ADMIN_USER:$ADMIN_PASS" -H "Host: $DOMAIN_NAME" -o /dev/null -w "render edit (login) -> %{http_code}\n" "http://127.0.0.1:$PORT/edit" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render gtv no slash -> %{http_code}\n" "http://127.0.0.1:$PORT/gtv" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render broadcast -> %{http_code}\n" "http://127.0.0.1:$PORT/broadcast.txt" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render obs -> %{http_code}\n" "http://127.0.0.1:$PORT/obs" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render obs player -> %{http_code}\n" "http://127.0.0.1:$PORT/obs/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render gtv page -> %{http_code}\n" "http://127.0.0.1:$PORT/gtv/" 2>&1
@@ -409,6 +431,11 @@ while true; do
   if ! pgrep -f "$MTX_DIR/upload.py" >/dev/null; then
     nohup python3 "$MTX_DIR/upload.py" >>"$MTX_DIR/upload.log" 2>&1 &
   fi
+  if ! pgrep -f 'bore local 1935' >/dev/null; then
+    nohup /usr/local/bin/bore local 1935 --to bore.pub >>/tmp/bore.log 2>&1 &
+  fi
+  BORE_ADDR=$(grep -o 'bore.pub:[0-9]*' /tmp/bore.log 2>/dev/null | tail -1)
+  [ -n "$BORE_ADDR" ] && printf 'rtmp://%s/\nstream key: gtv\n' "$BORE_ADDR" >/tmp/broadcast.txt
   if ! [ -f "$RENDER_PID" ] || ! kill -0 "$(cat "$RENDER_PID")" 2>/dev/null; then
     start_render_proxy >/dev/null 2>&1
   fi
