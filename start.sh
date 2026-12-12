@@ -210,6 +210,7 @@ if [ -f /etc/yunohost/installed ]; then
   systemctl stop yunohost-api yunohost-portal-api 2>/dev/null || true
   {
     echo "--- before gotosocial ---"
+    echo "gts args: domain='$DOMAIN_NAME' admin='$ADMIN_USER' email='$ADMIN_USER@$DOMAIN_NAME' pass_len=${#ADMIN_PASS}"
     free -m
     cat /sys/fs/cgroup/memory.max 2>/dev/null || true
   } >>"$DEBUG" 2>&1
@@ -240,10 +241,10 @@ if [ -f /etc/yunohost/installed ]; then
     done
   ) &
   GTS_MON=$!
-  timeout -k 15 900 yunohost app install gotosocial \
+  timeout -k 15 900 yunohost --debug app install gotosocial \
     -a "domain=$DOMAIN_NAME" \
-    -a "admin=$ADMIN_USER" \
-    -a "email=$ADMIN_USER@$DOMAIN_NAME" \
+    -a "admin=renderadmin" \
+    -a "email=renderadmin@$DOMAIN_NAME" \
     -a "password=$ADMIN_PASS" \
     -a "accounts_registration_open=false" \
     -a "accounts_reason_required=true" \
