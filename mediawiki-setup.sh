@@ -4,7 +4,8 @@
 # for the 512 MB free instance. No MariaDB and no PHP 8.3 are needed.
 set -u
 LOG=/tmp/mediawiki.log
-exec >>"$LOG" 2>&1
+# Also send the log to the container output, so the Render log shows it.
+exec > >(tee -a "$LOG") 2>&1
 
 echo "=== mediawiki setup $(date -u) ==="
 export PATH="/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -55,28 +56,13 @@ $wgServer = 'https://' . ( $_SERVER['HTTP_HOST'] ?? 'yunohost-manual.onrender.co
 PHP
 fi
 
-# A small nginx file for the YunoHost vhost. YunoHost includes this folder.
-CONF_DIR="/etc/nginx/conf.d/$DOMAIN_NAME.d"
-mkdir -p "$CONF_DIR"
-cat >"$CONF_DIR/zz-mediawiki.conf" <<'CONF'
-location /wiki/ {
-    proxy_pass http://127.0.0.1:8080/;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_read_timeout 300;
-}
-CONF
-
 # Start the wiki server if it is not running.
 if ! pgrep -f 'php .*-S 127.0.0.1:8080' >/dev/null; then
   nohup php -S 127.0.0.1:8080 -t "$MW_DIR" >>"$LOG" 2>&1 &
   sleep 2
 fi
-systemctl reload nginx >/dev/null 2>&1 || nginx -s reload >/dev/null 2>&1 || true
 
 echo "wiki local: $(curl -s -m 10 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/index.php)"
-echo "wiki via yunohost: $(curl -sk -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w '%{http_code}' "https://127.0.0.1/wiki/index.php")"
 
 # Keep the wiki server alive.
 while true; do
