@@ -16,7 +16,7 @@
 </head>
 <body>
 <h1>Link OBS to GTV</h1>
-<p class="muted">Use OBS 30 or newer. Pick the channel, then use one of the paths below. The upload works on this free service.</p>
+<p class="muted">Use OBS 30 or newer. Pick the channel. On this free service, use the upload. Direct OBS (RTMP or WHIP) cannot reach the server from the internet.</p>
 <label for="channel">Channel</label>
 <select id="channel">
   <option value="gtv">GTV</option>
@@ -36,7 +36,7 @@
 <li>Stream key: <code id="key"></code></li>
 <li>Click Start Streaming. Open <a id="rtmp-player" href="/gtv/">the player</a>.</li>
 </ol>
-<h2>Upload an OBS recording</h2>
+<h2>Upload an OBS recording (works now)</h2>
 <p>Record a video in OBS, then upload it here. The server plays it in a loop on the selected channel. This works on this free service. The file can be up to 500 MB. A larger file will fail.</p>
 <form id="upload">
   <input id="file" type="file" accept="video/*" required>
