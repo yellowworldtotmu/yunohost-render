@@ -17,3 +17,21 @@ uses a stub, and `start.sh` installs the real shim at runtime.
 
 The official installer runs with `-a -f` at build time. The postinstall runs
 at container start with the domain `yunohost-manual.onrender.com`.
+
+## MediaWiki at /wiki
+
+MediaWiki 1.43 runs on PHP 8.2 with SQLite. The free Render service has no
+disk, so the wiki starts empty after a restart or a redeploy. Each page says
+so.
+
+To keep the pages, give the wiki a Postgres database:
+
+1. Make a free Postgres (for example Neon). Copy its connection URL.
+2. In Render: open `yunohost-manual`, then Environment. Add a variable
+   `DATABASE_URL` with that URL. Keep `?sslmode=require` at the end.
+3. Deploy again.
+
+The wiki then keeps its pages in that database. It also keeps its settings
+there, so a new container finds them and does not install again.
+
+Uploaded files stay in the container. Only the text is kept in the database.
