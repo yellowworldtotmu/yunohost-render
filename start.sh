@@ -8,7 +8,7 @@ ulimit -n 4096 || true
 
 PORT="${PORT:-10000}"
 DOMAIN_NAME="${DOMAIN_NAME:-yunohost-manual.onrender.com}"
-ADMIN_USER="${ADMIN_USER:-admin}"
+ADMIN_USER="${ADMIN_USER:-renderadmin}"
 ADMIN_PASS="${ADMIN_PASS:-YnhTest-2026-Render!x}"
 ADMIN_FULLNAME="${ADMIN_FULLNAME:-Render Admin}"
 DEBUG=/tmp/debug.txt
