@@ -93,7 +93,7 @@ for f in $(grep -rl 'olcDbMaxSize: 104857600' /etc/ldap/slapd.d 2>/dev/null); do
 done
 
 if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
-  echo "=== debug: skip slapd start ==="
+  echo "=== debug: start slapd with sampling ==="
   {
     echo "--- runtime slapd config (no start) ---"
     grep -r 'olcDbMaxSize\|olcDbCacheSize\|olcDbEnvFlags\|olcSuffix' /etc/ldap/slapd.d/ 2>&1
@@ -103,6 +103,18 @@ if [ "${SKIP_POSTINSTALL:-0}" = "1" ]; then
     echo "--- schema files ---"
     ls /etc/ldap/schema/ 2>&1 | head -20
   } >>"$DEBUG" 2>&1
+  ( while true; do
+      p=$(pgrep -x slapd | sort -n | tail -1)
+      if [ -n "$p" ]; then
+        echo "SAMPLE pid=$p $(grep -E 'VmRSS|VmSize|VmData' /proc/$p/status 2>/dev/null | tr '\n' ' ')"
+        awk '/^[0-9a-f]/ {name=$0} /^Rss:/ {if ($2>5000) print "MAP", $2, name}' "/proc/$p/smaps" 2>/dev/null | sort -k2 -nr | head -5
+      fi
+      sleep 0.5
+    done ) &
+  systemctl start slapd
+  echo "slapd start returned"
+  sleep 4
+  systemctl stop slapd >/dev/null 2>&1 || true
 else
   echo "=== start slapd ==="
   systemctl start slapd
