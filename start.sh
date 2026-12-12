@@ -17,7 +17,8 @@ echo "=== YunoHost 12 on Render: manual startup ==="
 
 # The build used a stub systemctl. Use the real shim now.
 cp /usr/local/bin/systemctl-runtime /usr/local/bin/systemctl
-chmod +x /usr/local/bin/systemctl
+cp /usr/local/bin/systemctl-runtime /usr/bin/systemctl
+chmod +x /usr/local/bin/systemctl /usr/bin/systemctl
 
 mkdir -p /run/slapd /run/php /run/nginx /var/log/ynh-render
 chown openldap:openldap /run/slapd 2>/dev/null || true

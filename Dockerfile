@@ -10,15 +10,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Debian package scripts call systemctl during apt install. Render gives no
 # systemd, so a small stub returns success. start.sh replaces it at runtime.
-RUN printf '%s\n' \
+# Package hooks do not always have /usr/local/bin in PATH, so also put the
+# stub at /usr/bin/systemctl. The diversion keeps a later systemd package
+# from overwriting it.
+RUN dpkg-divert --local --add /usr/bin/systemctl >/dev/null 2>&1 || true \
+    && printf '%s\n' \
       '#!/bin/sh' \
       'case "$1" in' \
       '  is-active) echo active; exit 0 ;;' \
       '  is-enabled) echo enabled; exit 0 ;;' \
       '  show) echo "MainPID=0"; exit 0 ;;' \
       '  *) exit 0 ;;' \
-      'esac' > /usr/local/bin/systemctl \
-    && chmod +x /usr/local/bin/systemctl
+      'esac' > /usr/bin/systemctl \
+    && chmod +x /usr/bin/systemctl \
+    && cp /usr/bin/systemctl /usr/local/bin/systemctl
 
 # Official YunoHost 12 installer for Debian 12.
 # -a: no questions. -f: allow a container.
