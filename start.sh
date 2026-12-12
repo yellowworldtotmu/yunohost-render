@@ -80,8 +80,20 @@ start_render_proxy
 sleep 1
 curl -s -m 5 -o /dev/null -w "render healthz -> %{http_code}\n" "http://127.0.0.1:$PORT/healthz" || true
 
+( while true; do
+    echo "MEM $(date -u +%H:%M:%S) $(free -m | awk '/Mem:/{print "used="$3" free="$4" cache="$6}') "
+    ps -eo rss,comm --sort=-rss | head -8
+    sleep 2
+  done ) &
+
+# The default 100 MB LDAP map is large for a 512 MiB instance.
+for f in $(grep -rl 'olcDbMaxSize: 104857600' /etc/ldap/slapd.d 2>/dev/null); do
+  sed -i 's/olcDbMaxSize: 104857600/olcDbMaxSize: 20971520/' "$f"
+done
+
 echo "=== start slapd ==="
 systemctl start slapd
+echo "slapd start returned"
 sleep 2
 echo "slapd: $(systemctl is-active slapd 2>&1)"
 
