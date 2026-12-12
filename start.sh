@@ -5,7 +5,7 @@ set -u
 PORT="${PORT:-10000}"
 APIPORT="${APIPORT:-6787}"
 DOMAIN_NAME="${DOMAIN_NAME:-yunohost-manual.onrender.com}"
-ADMIN_PASS="${ADMIN_PASS:-YnhTest-2026-Render!x}"
+ADMIN_PASS="${ADMIN_PASS:-admins1!}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 DEBUG=/tmp/debug.txt
 
