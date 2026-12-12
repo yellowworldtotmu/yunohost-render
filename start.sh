@@ -30,6 +30,11 @@ chmod +x /usr/local/bin/systemctl /usr/bin/systemctl
 mkdir -p /run/slapd /run/php /run/nginx /var/log/ynh-render
 chown openldap:openldap /run/slapd 2>/dev/null || true
 
+# /edit is private. It asks for the YunoHost admin user and password.
+EDIT_HASH=$(python3 -c 'import crypt, sys; print(crypt.crypt(sys.argv[1], crypt.mksalt(crypt.METHOD_MD5)))' "$ADMIN_PASS" 2>/dev/null || true)
+printf '%s:%s\n' "$ADMIN_USER" "${EDIT_HASH:-x}" >/etc/render-edit.htpasswd
+chmod 644 /etc/render-edit.htpasswd
+
 write_early_debug() {
   {
     echo "=== YunoHost 12 on Render ==="
@@ -63,10 +68,13 @@ http {
             default_type text/plain;
         }
         location = /edit {
+            auth_basic "YunoHost admin";
+            auth_basic_user_file /etc/render-edit.htpasswd;
             alias /opt/mediamtx/edit.html;
             default_type text/html;
         }
         location = /test { return 302 /test/; }
+        location = /gtv { return 302 /gtv/; }
         location = /obs {
             alias /opt/mediamtx/obs.html;
             default_type text/html;
@@ -371,7 +379,9 @@ fi
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx api -> %{http_code}\n" "http://127.0.0.1:$PORT/mediamtx-api/v3/config/global/get" 2>&1
   curl -sL -m 30 -H "Host: $DOMAIN_NAME" -c /tmp/mtx.cookies -b /tmp/mtx.cookies -o /dev/null -w "render mediamtx hls -> %{http_code}\n" "http://127.0.0.1:$PORT/test/index.m3u8" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render mediamtx page -> %{http_code}\n" "http://127.0.0.1:$PORT/test/" 2>&1
-  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render edit -> %{http_code}\n" "http://127.0.0.1:$PORT/edit" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render edit (no login) -> %{http_code}\n" "http://127.0.0.1:$PORT/edit" 2>&1
+  curl -s -m 20 -u "$ADMIN_USER:$ADMIN_PASS" -H "Host: $DOMAIN_NAME" -o /dev/null -w "render edit (login) -> %{http_code}\n" "http://127.0.0.1:$PORT/edit" 2>&1
+  curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render gtv no slash -> %{http_code}\n" "http://127.0.0.1:$PORT/gtv" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render obs -> %{http_code}\n" "http://127.0.0.1:$PORT/obs" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render obs player -> %{http_code}\n" "http://127.0.0.1:$PORT/obs/" 2>&1
   curl -s -m 20 -H "Host: $DOMAIN_NAME" -o /dev/null -w "render gtv page -> %{http_code}\n" "http://127.0.0.1:$PORT/gtv/" 2>&1
