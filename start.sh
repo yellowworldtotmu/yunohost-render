@@ -9,7 +9,10 @@ ulimit -n 4096 || true
 PORT="${PORT:-10000}"
 DOMAIN_NAME="${DOMAIN_NAME:-yunohost-manual.onrender.com}"
 ADMIN_USER="${ADMIN_USER:-renderadmin}"
-ADMIN_PASS="${ADMIN_PASS:-YnhTest-2026-Render!x}"
+ADMIN_PASS="${ADMIN_PASS:?Set ADMIN_PASS in the Render environment settings}"
+# Extra admin accounts, created at every boot. Passwords come from EXTRA_ADMINS_PASS,
+# written as "user1:pass1 user2:pass2".
+EXTRA_ADMINS_PASS="${EXTRA_ADMINS_PASS:-}"
 ADMIN_FULLNAME="${ADMIN_FULLNAME:-Render Admin}"
 DEBUG=/tmp/debug.txt
 RENDER_CONF=/etc/render-nginx.conf
@@ -65,10 +68,6 @@ http {
         listen $PORT;
         server_name _;
         location = /healthz { return 200 "ok\n"; }
-        location = /debug.txt {
-            alias $DEBUG;
-            default_type text/plain;
-        }
         location = /broadcast.txt {
             alias /tmp/broadcast.txt;
             default_type text/plain;
@@ -94,6 +93,8 @@ http {
             proxy_read_timeout 300;
         }
         location = /obs-upload {
+            auth_basic "YunoHost admin";
+            auth_basic_user_file /etc/render-edit.htpasswd;
             client_max_body_size 500m;
             proxy_pass http://127.0.0.1:9996/upload;
             proxy_http_version 1.1;
@@ -107,6 +108,8 @@ http {
             proxy_read_timeout 300;
         }
         location /mediamtx-api/ {
+            auth_basic "YunoHost admin";
+            auth_basic_user_file /etc/render-edit.htpasswd;
             proxy_pass http://127.0.0.1:9997/;
             proxy_http_version 1.1;
             proxy_set_header Host \$host;
@@ -200,6 +203,23 @@ if [ ! -f /etc/yunohost/installed ]; then
 else
   POSTINSTALL_RC=0
   echo "postinstall already done"
+fi
+
+# Extra admin accounts. Passwords are never written to the logs.
+if [ -f /etc/yunohost/installed ]; then
+  for entry in $EXTRA_ADMINS_PASS; do
+    name="${entry%%:*}"
+    pass="${entry#*:}"
+    if ! yunohost user info "$name" >/dev/null 2>&1; then
+      yunohost user create "$name" -F "$name" -p "$pass" --domain "$DOMAIN_NAME" >/dev/null 2>&1 \
+        || echo "create user $name failed"
+    fi
+    if yunohost user group add admins "$name" >/dev/null 2>&1; then
+      echo "admin account ready: $name"
+    else
+      echo "add $name to admins failed"
+    fi
+  done
 fi
 
 # YunoHost reads service status through the systemd DBus, which does not
