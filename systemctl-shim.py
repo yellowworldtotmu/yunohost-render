@@ -204,8 +204,11 @@ def stop(name):
 def reload(name):
     name = normalize(name)
     if name == "nginx":
+        # YunoHost's nginx is started by start.sh after the postinstall.
+        # The Render proxy is also called nginx, so the YunoHost hook can ask
+        # for a reload before ours is up. There is nothing to reload yet.
         if not running(name):
-            return False
+            return True
         return subprocess.call(["/usr/sbin/nginx", "-s", "reload"]) == 0
     if re.match(r"php[0-9.]+-fpm$", name):
         ps = pids(name)
