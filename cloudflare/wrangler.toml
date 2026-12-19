@@ -1,0 +1,11 @@
+name = "yunohost-workspace"
+main = "src/worker.js"
+compatibility_date = "2026-12-19"
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "yunohost-workspace"
+database_id = "bc7355b7-52c4-4dfe-9258-8f67eae1badf"

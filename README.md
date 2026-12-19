@@ -1,3 +1,24 @@
+# YunoHost workspace
+
+## Cloudflare Workers (current home)
+
+The Render service is suspended. The workspace now runs on Cloudflare Workers
+with a Cloudflare D1 database:
+
+- Live: https://yunohost-workspace.therecroommoviebackintime.workers.dev
+- Wiki: `/wiki/` - pages and history stay in D1 across restarts and deploys.
+- Adminer: `/adminer/` - look at the D1 tables and run SQL (admin only).
+- Admin: `/admin` - set the admin password on the first visit, then log in.
+- Streaming note: `/obs` - MediaMTX and OBS need TCP ports, so they do not
+  run on Workers. The `vps/` files still run them on a host with TCP ports.
+
+The code and the deploy notes are in [cloudflare/README.md](cloudflare/README.md).
+
+Everything below describes the old Render setup. It stays here for reference;
+it does not run while the Render service is suspended.
+
+---
+
 # YunoHost 12 on Render (attempt)
 
 This image runs YunoHost 12 on Debian 12. Render gives no systemd, so the
