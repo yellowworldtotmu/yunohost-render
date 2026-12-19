@@ -33,8 +33,6 @@ CREATE TABLE IF NOT EXISTS revisions (
 
 CREATE INDEX IF NOT EXISTS revisions_by_slug ON revisions (slug, id DESC);
 
-INSERT OR IGNORE INTO settings (key, value) VALUES ('wiki_name', 'Workspace Wiki');
-
 INSERT OR IGNORE INTO pages (slug, title, body, updated_at, updated_by) VALUES (
 'Main_Page',
 'Main Page',

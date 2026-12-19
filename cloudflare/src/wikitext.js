@@ -26,7 +26,7 @@ export function isSpecial(title) {
 
 export function validTitle(title) {
   return !!title && title.length <= 100 && !TITLE_BAD.test(title) && !isSpecial(title) &&
-    !/[\u0000-\u001f]/.test(title);
+    !/^[.]+$/.test(title) && !/[\u0000-\u001f]/.test(title);
 }
 
 function renderInline(raw, opts = {}) {

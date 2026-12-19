@@ -132,10 +132,13 @@ export async function destroySession(env, token) {
 }
 
 // Only allow local paths as the page to show after login.
+// Browsers drop tabs and newlines from URLs, so "/\t/evil.test" would become
+// "//evil.test". Reject control characters and backslashes.
 export function safeNext(value, fallback = "/") {
   const next = String(value || "");
-  if (next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")) return next;
-  return fallback;
+  if (!next.startsWith("/") || next.startsWith("//")) return fallback;
+  if (/[\u0000-\u001f\u007f\\]/.test(next)) return fallback;
+  return next;
 }
 
 // The login or claim form. The caller adds the page frame and the heading.
@@ -232,6 +235,8 @@ export async function handleLogin(request, env, url) {
   // Run the hash check even for a wrong name, so both cases take the same time.
   const passOk = await verifyPassword(password, storedHash);
   if (username !== storedUser || !passOk) {
+    // A short wait makes password guessing slower.
+    await new Promise((resolve) => setTimeout(resolve, 700));
     return fail("Wrong user name or password.");
   }
   const session = await createSession(env, storedUser);
