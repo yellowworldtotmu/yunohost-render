@@ -111,7 +111,9 @@ async function runSql(request, env, user) {
       `<div class="msg err">The statement is too long.</div>` + sqlForm(""));
   }
   let result;
-  const readOnly = /^\s*(select|with|pragma|explain)\b/i.test(sql);
+  // WITH ... SELECT is a read. WITH ... DELETE/UPDATE/INSERT is a write.
+  const readOnly = /^\s*(select|pragma|explain)\b/i.test(sql) ||
+    (/^\s*with\b/i.test(sql) && !/\b(insert|update|delete|replace)\b/i.test(sql));
   try {
     if (readOnly) {
       const { columns, rows } = await readRows(env, sql);
@@ -171,7 +173,12 @@ export async function handleAdminer(request, env, url) {
   if (!segs) {
     return adminerPage(user, `<h1 class="wikititle">Not found</h1><p><a class="btn" href="/adminer/">Back to the tables</a></p>`, "Not found");
   }
-  if (segs.length === 2 && segs[0] === "table") return showTable(env, user, segs[1]);
+  if (segs.length === 2 && segs[0] === "table") {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return new Response("Method not allowed\n", { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+    return showTable(env, user, segs[1]);
+  }
   if (segs.length === 0) {
     if (request.method === "POST") return runSql(request, env, user);
     if (request.method === "GET" || request.method === "HEAD") return overview(env, user);

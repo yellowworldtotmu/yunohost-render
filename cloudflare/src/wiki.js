@@ -130,6 +130,8 @@ export async function handleWiki(request, env, url) {
 async function handleSpecial(request, env, url, user, nameWithPrefix) {
   const name = nameWithPrefix.slice("Special:".length).toLowerCase();
   const isRead = request.method === "GET" || request.method === "HEAD";
+  const readOnlyPages = ["allpages", "recentchanges", "search", "version", "login"];
+  if (readOnlyPages.includes(name) && !isRead) return wikiMethodNotAllowed(user);
   if (name === "allpages") return allPages(env, user);
   if (name === "recentchanges") return recentChanges(env, user);
   if (name === "search") return searchPage(env, url, user);

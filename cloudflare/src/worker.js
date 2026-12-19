@@ -49,6 +49,7 @@ export default {
       const path = url.pathname;
 
       if (path === "/healthz") {
+        if (!isRead(request)) return methodNotAllowed();
         try {
           const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM pages").first();
           return jsonResponse({ ok: true, worker: "yunohost-workspace", database: "ok", pages: row ? row.n : 0 });
@@ -59,6 +60,7 @@ export default {
       }
 
       if (path === "/robots.txt") {
+        if (!isRead(request)) return methodNotAllowed();
         return new Response("User-agent: *\nDisallow: /adminer\nDisallow: /admin\n", {
           headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
         });
